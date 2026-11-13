@@ -1,0 +1,251 @@
+new GuiControl(shockwaveRegDlg)
+{
+    profile = "orbzContentProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiBitmapCtrl(shockwaveRegBackground)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./orbz/background.jpg";
+        hAlign = "width";
+        vAlign = "height";
+        alpha = "0";
+        new GuiBitmapCtrl()
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/logo.png";
+            hAlign = "center";
+            position = "0 0";
+            extent = "374 150";
+        };
+        new GuiBitmapCtrl()
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/21-6.png";
+            hAlign = "center";
+            vAlign = "bottom";
+            position = "0 0";
+            extent = "300 150";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerTextProfile";
+            hAlign = "right";
+            hAlignPadding = "5";
+            vAlign = "bottom";
+            text = "v" @ getVersionString();
+        };
+        new GuiBitmapCtrl(shockwaveRegPublisherLogo)
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/publisher.png";
+            position = "0 0";
+            vAlign = "bottom";
+            extent = "300 150";
+        };
+        new GuiAnimatedButtonCtrl(shockwaveRegBuyNowButton)
+        {
+            hAlign = "right";
+            hAlignPadding = "15";
+            vAlign = "bottom";
+            vAlignPadding = "0";
+            profile = "buyNowButtonProfile";
+            command = "purchaseProduct();";
+            tip = "";
+        };
+        new GuiWindowCtrl(shockwaveWhyBuyWindow)
+        {
+            profile = "orbzButtonWindowProfile";
+            hAlign = "center";
+            hAlignPadding = "-195";
+            vAlign = "center";
+            extent = "370 330";
+            text = "Why Buy?";
+            canMove = "1";
+            new GuiMLTextCtrl(shockwaveWhyBuyText)
+            {
+                profile = "orbzSmallerTextProfile";
+                hAlign = "width";
+                position = "30 50";
+                hAlignPadding = "30";
+                lineSpacing = "2";
+                allowColorChars = "0";
+                maxChars = "-1";
+                lineCount = "0";
+            };
+            new GuiAnimatedButtonCtrl()
+            {
+                position = "30 0";
+                vAlign = "bottom";
+                vAlignPadding = "9";
+                profile = "windowButtonProfile";
+                command = "shockwaveRegDlg.onQuit();";
+                text = "Quit";
+                accelerator = "escape";
+            };
+            new GuiAnimatedButtonCtrl()
+            {
+                hAlign = "right";
+                hAlignPadding = "30";
+                vAlign = "bottom";
+                vAlignPadding = "9";
+                profile = "windowButtonProfile";
+                command = "shockwaveRegDlg.onFreePlay();";
+                text = "Free Play";
+            };
+        };
+        new GuiWindowCtrl(shockwaveUnlockWindow)
+        {
+            profile = "orbzButtonWindowProfile";
+            hAlign = "center";
+            hAlignPadding = "195";
+            vAlign = "center";
+            extent = "370 330";
+            text = "Registration";
+            canMove = "1";
+            new GuiMLTextCtrl(shockwaveUnlockText)
+            {
+                profile = "orbzSmallerTextProfile";
+                hAlign = "width";
+                position = "30 50";
+                hAlignPadding = "30";
+                lineSpacing = "2";
+                allowColorChars = "0";
+                maxChars = "-1";
+                lineCount = "0";
+            };
+            new GuiMLTextCtrl(shockwaveUnlockText2)
+            {
+                profile = "orbzSmallerTextProfile";
+                hAlign = "width";
+                position = "30 200";
+                hAlignPadding = "30";
+                lineSpacing = "2";
+                allowColorChars = "0";
+                maxChars = "-1";
+                lineCount = "0";
+            };
+            new GuiTextCtrl()
+            {
+                profile = "orbzSmallerTextProfile";
+                position = "30 112";
+                text = "Name";
+            };
+            new GuiWindowCtrl()
+            {
+                profile = "orbzControlProfile";
+                position = "90 110";
+                hAlign = "width";
+                hAlignPadding = "30";
+                extent = "0 32";
+            };
+            new GuiTextEditCtrl(shockwaveUnlockName)
+            {
+                profile = "orbzTextEditProfile";
+                position = "97 111";
+                hAlign = "width";
+                hAlignPadding = "37";
+                extent = "0 32";
+            };
+            new GuiTextCtrl()
+            {
+                profile = "orbzSmallerTextProfile";
+                position = "30 152";
+                text = "Key";
+            };
+            new GuiWindowCtrl()
+            {
+                profile = "orbzControlProfile";
+                position = "90 150";
+                hAlign = "width";
+                hAlignPadding = "30";
+                extent = "0 32";
+            };
+            new GuiTextEditCtrl(shockwaveUnlockKey)
+            {
+                profile = "orbzTextEditProfile";
+                position = "97 151";
+                hAlign = "width";
+                hAlignPadding = "37";
+                extent = "0 32";
+            };
+            new GuiAnimatedButtonCtrl()
+            {
+                position = "30 0";
+                hAlign = "center";
+                vAlign = "bottom";
+                vAlignPadding = "9";
+                profile = "windowButtonProfile";
+                command = "shockwaveRegDlg.onUnlock();";
+                text = "Unlock";
+            };
+        };
+    };
+};
+
+function shockwaveRegDlg::show(%this)
+{
+    if (getTimeRemaining() != 1)
+    {
+        %s = "s";
+    }
+    shockwaveWhyBuyText.setText("<just:center><font:Arial Rounded MT Bold:22>Buy and unlock Orbz to enjoy these great features:<font:Arial Rounded MT Bold:18>\n\n- Unlimited Play -\n- Unique Online Name -\n- Community High Scores -\n- Online Ranking -\n\n<font:Arial Rounded MT Bold:22>You have " @ getTimeRemaining() @ " minute" @ %s @ " of\nfree play remaining.");
+    shockwaveUnlockText.setText("<just:center>If you have purchased Orbz, enter your name and registration key below.");
+    shockwaveUnlockText2.setText("<just:center>You can purchase a registration key for Orbz by pressing the 'Buy Now' button in the lower right corner of the screen.");
+    Canvas.pushDialog(%this);
+    shockwaveUnlockName.makeFirstResponder(1);
+    shockwaveRegBackground.setAlpha(0);
+    shockwaveRegBackground.animateAlpha(1, 0, $pref::Interface::fadeTime);
+}
+
+function shockwaveRegDlg::hide(%this)
+{
+    shockwaveRegBackground.animateAlpha(0, 0, $pref::Interface::fadeTime);
+    buyNowGui.hide();
+    Canvas.schedule($pref::Interface::fadeTime + 100, popDialog, %this);
+}
+
+function shockwaveRegDlg::onFreePlay(%this)
+{
+    enableTimeLimit();
+    %this.hide();
+    schedule($pref::Interface::fadeTime, 0, initMainMenu);
+}
+
+function shockwaveRegDlg::onUnlock(%this)
+{
+    %name = shockwaveUnlockName.getValue();
+    %key = shockwaveUnlockKey.getValue();
+    if (%key $= "" || %name $= "")
+    {
+        return;
+    }
+    %valid = validateAndRegisterShockwaveKey(%name, %key);
+    if (%valid)
+    {
+        %this.hide();
+        schedule($pref::Interface::fadeTime, 0, initMainMenu);
+    }
+    else
+    {
+        shockwaveWhyBuyWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+        shockwaveUnlockWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+        alertWindow.setText("Registration");
+        alertDlg.setMessage("Invalid key, please try again.");
+        alertDlg.command = "shockwaveRegDlg.schedule($pref::Interface::dialogFadeTime, tryAgain);";
+        alertDlg.schedule($pref::Interface::dialogFadeTime, show);
+    }
+}
+
+function shockwaveRegDlg::tryAgain(%this)
+{
+    shockwaveWhyBuyWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    shockwaveUnlockWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    shockwaveUnlockName.makeFirstResponder(1);
+}
+
+function shockwaveRegDlg::onQuit(%this)
+{
+    %this.hide();
+    schedule($pref::Interface::fadeTime * 2, 0, Quit);
+}

@@ -1,0 +1,23 @@
+[Unit]
+Description=Orbz ranking + master server (HTTPS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=orbz
+Group=orbz
+WorkingDirectory=/opt/orbz-server
+ExecStart=/usr/bin/python3 -m orbz_server --config /etc/orbz-server.json serve
+# after certbot renews: systemctl reload orbz-server   (re-reads the certificate, no restart)
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+# listening on a port > 1024 needs no privileges; keep it that way
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/orbz-server
+# certificates under /etc/letsencrypt must be readable by the orbz user (e.g. via a certbot deploy hook)
+
+[Install]
+WantedBy=multi-user.target

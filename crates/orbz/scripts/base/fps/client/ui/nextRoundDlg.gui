@@ -1,0 +1,70 @@
+new GuiControl(nextRoundDlg)
+{
+    profile = "GuiDefaultProfile";
+    horizSizing = "right";
+    vertSizing = "bottom";
+    position = "0 0";
+    extent = "640 480";
+    minExtent = "8 8";
+    visible = "1";
+    helpTag = "0";
+    new GuiWindowCtrl(nextRoundWindow)
+    {
+        profile = "orbzTitleWindowProfile";
+        position = "0 10";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "340 190";
+        text = "Round Complete";
+        alpha = "0";
+        new GuiTextCtrl(nextRoundDlgLeaderName)
+        {
+            profile = "orbzLeaderNameProfile";
+            hAlign = "width";
+            position = "0 60";
+            text = "Jack Trash";
+        };
+        new GuiTextCtrl(nextRoundDlgLeaderStatus)
+        {
+            profile = "orbzLeaderStatusProfile";
+            position = "0 95";
+            hAlign = "width";
+            text = "is in the lead!";
+        };
+        new GuiTextCtrl(nextRoundDlgSubText)
+        {
+            profile = "orbzCenteredTextProfile";
+            hAlign = "width";
+            vAlign = "bottom";
+            vAlignPadding = "20";
+            text = "Prepare for the next round.";
+        };
+    };
+};
+
+function nextRoundDlg::show(%this)
+{
+    nextRoundWindow.setAlpha(0);
+    Canvas.pushDialog(%this);
+    cursorOff();
+    nextRoundWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function nextRoundDlg::hide(%this)
+{
+    nextRoundWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule(125, popDialog, %this);
+}
+
+function nextRoundDlg::setLeaderName(%this)
+{
+    if ($pref::Game::parentalFilter && !$playerIsLocal[$playerScoreSortIdx[0]])
+    {
+        %name = "Player " @ $playerScoreSortIdx[0] + 1;
+    }
+    else
+    {
+        %name = $playerName[$playerScoreSortIdx[0]];
+    }
+    nextRoundDlgLeaderName.setText(%name);
+}

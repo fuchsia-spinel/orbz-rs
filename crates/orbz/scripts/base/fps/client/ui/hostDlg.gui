@@ -1,0 +1,176 @@
+new GuiControl(hostDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(hostWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "400 260";
+        text = "Host";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 62";
+            text = "Game Name";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "160 60";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl()
+        {
+            profile = "orbzTextEditProfile";
+            position = "167 61";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            variable = "pref::Server::Name";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "Password";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "160 100";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl()
+        {
+            profile = "orbzTextEditProfile";
+            position = "167 101";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            variable = "pref::Server::Password";
+            Password = "1";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 142";
+            text = "Max. Players";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "160 140";
+            extent = "100 32";
+        };
+        new GuiTextEditCtrl()
+        {
+            profile = "orbzTextEditProfile";
+            position = "167 141";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            variable = "pref::Server::MaxPlayers";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerTextProfile";
+            position = "270 144";
+            text = "(1-10)";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "hostDlg.onBack();";
+            text = "Close";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "hostDlg.onStart();";
+            text = "Start";
+            accelerator = "return";
+        };
+    };
+};
+
+function hostDlg::show(%this)
+{
+    if ($Pref::Server::Name $= "")
+    {
+        $Pref::Server::Name = $pref::Player::Name;
+    }
+    Canvas.pushDialog(%this);
+    %this.showControls();
+}
+
+function hostDlg::hide(%this)
+{
+    %this.hideControls();
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function hostDlg::showControls(%this)
+{
+    hostWindow.setAlpha(0);
+    hostWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function hostDlg::hideControls(%this)
+{
+    hostWindow.setAlpha(1);
+    hostWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function hostDlg::onStart(%this)
+{
+    if (!isProductRegistered() && isFreePlayExpired())
+    {
+        %this.hide();
+        freePlayExpiredDlg.command = "hostDlg.schedule(150, show);";
+        freePlayExpiredDlg.schedule(150, show);
+        return;
+    }
+    %this.hide();
+    if ($Pref::Server::MaxPlayers > 10)
+    {
+        alertWindow.setText("Maximum Players");
+        alertDlg.setMessage("A maximum of 10 players\nare allowed in a single game.");
+        alertDlg.command = "hostDlg.schedule(150, onStart2);";
+        alertDlg.schedule(150, show);
+        $Pref::Server::MaxPlayers = 10;
+        return;
+    }
+    %this.onStart2();
+}
+
+function hostDlg::onStart2(%this)
+{
+    mainMenuGui.startingDlg = %this;
+    %this.hide();
+    loadingGui.backCommand = backToMainMenu;
+    loadingGui.skipPhase2 = 1;
+    loadingGui.fadeIn = 0;
+    schedule($pref::Interface::fadeTime, 0, loadLobby);
+}
+
+function hostDlg::onBack(%this)
+{
+    %this.hide();
+    playMenuDlg.schedule(150, show);
+}

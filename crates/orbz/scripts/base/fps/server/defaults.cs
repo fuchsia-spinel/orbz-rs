@@ -1,0 +1,17 @@
+$Pref::Server::RegionMask = 2;
+$pref::Master[0] = "2:master.garagegames.com:28002";
+$Pref::Server::Name = "Orbz Server";
+$Pref::Server::Info = "";
+$Pref::Server::ConnectionError = "You do not have the correct version\nof Orbz to connect to this server.";
+$Pref::Server::Port = 28000;
+$Pref::Server::Password = "";
+$Pref::Server::AdminPassword = "";
+$Pref::Server::MaxPlayers = 10;
+$Pref::Server::KickBanTime = 300;
+$Pref::Server::BanTime = 1800;
+$Pref::Server::FloodProtectionEnabled = 1;
+$Pref::Server::MaxChatLen = 120;
+$Pref::Server::BotStartingLevel = 2;
+$Pref::Server::BotAutoLevel = 1;
+$Pref::Server::BotTauntFrequency = 10;
+$Pref::Server::DisplayOnMaster = "Always";

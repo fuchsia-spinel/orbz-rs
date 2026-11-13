@@ -1,0 +1,121 @@
+new GuiControl(qualityPresetDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiConsoleTextCtrl(qualityPresetFrameRate)
+    {
+        profile = "GuiTextProfile";
+        position = "5 5";
+        expression = "10";
+    };
+    new GuiWindowCtrl(qualityPresetWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "250 365";
+        text = "Options";
+        canMove = "1";
+        new GuiAnimatedButtonCtrl(qualityPresetHighButton)
+        {
+            position = "0 55";
+            hAlign = "center";
+            profile = "highButtonProfile";
+            tip = "Set video quality to the highest available.";
+        };
+        new GuiAnimatedButtonCtrl(qualityPresetMediumButton)
+        {
+            position = "0 115";
+            hAlign = "center";
+            profile = "mediumButtonProfile";
+            tip = "Set video quality to medium.";
+        };
+        new GuiAnimatedButtonCtrl(qualityPresetLowButton)
+        {
+            position = "0 175";
+            hAlign = "center";
+            profile = "lowButtonProfile";
+            tip = "Set video quality to the lowest available.";
+        };
+        new GuiAnimatedButtonCtrl(qualityPresetCustomButton)
+        {
+            position = "0 235";
+            hAlign = "center";
+            profile = "customButtonProfile";
+            tip = "Define custom video quality settings.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "qualityPresetDlg.onCancel();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function qualityPresetDlg::show(%this)
+{
+    qualityPresetWindow.setAlpha(0);
+    Canvas.pushDialog(%this);
+    qualityPresetWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    qualityPresetFrameRate.setValue("fpsMetricsCallback()");
+}
+
+function qualityPresetDlg::hide(%this)
+{
+    qualityPresetWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::dialogFadeTime + 10, popDialog, %this);
+}
+
+function qualityPresetHighButton::onAction(%this)
+{
+    $pref::visibleDistanceMod = 1;
+    $pref::Terrain::screenError = 2;
+    $pref::TS::screenError = 2;
+    $pref::Interior::detailAdjust = 1;
+    $pref::CloudsOn = 1;
+    $pref::NumCloudLayers = 3;
+    $pref::Particle::detailAdjust = 1;
+    $pref::Terrain::texDetail = 0;
+}
+
+function qualityPresetMediumButton::onAction(%this)
+{
+    $pref::visibleDistanceMod = 0.75;
+    $pref::Terrain::screenError = 10;
+    $pref::TS::screenError = 9;
+    $pref::Interior::detailAdjust = 0.65;
+    $pref::CloudsOn = 1;
+    $pref::NumCloudLayers = 1;
+    $pref::Particle::detailAdjust = 0.6;
+    $pref::Terrain::texDetail = 1;
+}
+
+function qualityPresetLowButton::onAction(%this)
+{
+    $pref::visibleDistanceMod = 0.5;
+    $pref::Terrain::screenError = 25;
+    $pref::TS::screenError = 16;
+    $pref::Interior::detailAdjust = 0.3;
+    $pref::CloudsOn = 0;
+    $pref::NumCloudLayers = 1;
+    $pref::Particle::detailAdjust = 0.2;
+    $pref::Terrain::texDetail = 2;
+}
+
+function qualityPresetCustomButton::onAction(%this)
+{
+    qualityPresetDlg.hide();
+    qualityDlg.schedule(150, show);
+}
+
+function qualityPresetDlg::onCancel(%this)
+{
+    %this.hide();
+    optionsDlg.schedule(150, show);
+}

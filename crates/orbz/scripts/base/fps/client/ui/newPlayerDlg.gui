@@ -1,0 +1,185 @@
+new GuiControl(newPlayerDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(newPlayerWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "420 350";
+        text = "New Player";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            hAlign = "width";
+            hAlignPadding = "50";
+            position = "30 50";
+            text = "Please fill out the form below and press";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            hAlign = "width";
+            hAlignPadding = "50";
+            position = "30 70";
+            text = "the Accept button to register your name.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 112";
+            text = "Name";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "130 110";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "200 32";
+        };
+        new GuiTextEditCtrl(newPlayerNameEdit)
+        {
+            profile = "orbzTextEditProfile";
+            position = "137 111";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "200 32";
+            variable = "pref::Player::Name";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 152";
+            text = "Password";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "130 150";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl(newPlayerPasswordEdit)
+        {
+            profile = "orbzTextEditProfile";
+            position = "137 151";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            Password = "1";
+            variable = "Client::orsPassword";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 192";
+            text = "Re-Type";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "130 190";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl(newPlayerReTypePasswordEdit)
+        {
+            profile = "orbzTextEditProfile";
+            position = "137 191";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            Password = "1";
+            variable = "Client::orsVerifyPassword";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 232";
+            text = "E-Mail";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "130 230";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl(newPlayerEmailEdit)
+        {
+            profile = "orbzTextEditProfile";
+            position = "137 231";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            variable = "pref::Player::Email";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "newPlayerDlg.onBack();";
+            text = "Cancel";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "newPlayerDlg.onAccept();";
+            text = "Accept";
+            accelerator = "return";
+        };
+    };
+};
+
+function newPlayerDlg::show(%this)
+{
+    newPlayerReTypePasswordEdit.setValue("");
+    Canvas.pushDialog(%this);
+    %this.showControls();
+}
+
+function newPlayerDlg::hide(%this)
+{
+    %this.hideControls();
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function newPlayerDlg::showControls(%this)
+{
+    newPlayerWindow.setAlpha(0);
+    newPlayerWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function newPlayerDlg::hideControls(%this)
+{
+    newPlayerWindow.setAlpha(1);
+    newPlayerWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function newPlayerDlg::onAccept(%this)
+{
+    $rankServerId = "";
+    $playerRank = "";
+    %this.hide();
+    createAccountDlg.schedule(150, show);
+}
+
+function newPlayerDlg::onBack(%this)
+{
+    %this.hide();
+    loginDlg.schedule(150, show);
+}

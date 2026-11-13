@@ -1,0 +1,181 @@
+new GuiControl(validateAccountDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(validateAccountWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "350 200";
+        text = "Login";
+        canMove = "1";
+        new GuiTextCtrl(validateAccountText)
+        {
+            profile = "orbzCenteredTextProfile";
+            position = "0 60";
+            hAlign = "width";
+            extent = "0 30";
+            text = "";
+        };
+        new GuiTextCtrl(validateAccountText2)
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            position = "0 85";
+            hAlign = "width";
+            extent = "0 30";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl(validateAccountButton)
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "validateAccountDlg.onButton();";
+            text = "Cancel";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl(validateAccountYesButton)
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "validateAccountDlg.onYesButton();";
+            text = "Yes";
+            accelerator = "y";
+        };
+        new GuiAnimatedButtonCtrl(validateAccountNoButton)
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "validateAccountDlg.onButton();";
+            text = "No";
+            accelerator = "n";
+        };
+    };
+};
+
+function validateAccountDlg::show(%this)
+{
+    validateAccountButton.setVisible(1);
+    validateAccountYesButton.setVisible(0);
+    validateAccountNoButton.setVisible(0);
+    validateAccountText.setText("Authenticating");
+    validateAccountText2.setText("Please wait...");
+    validateAccountButton.setText("Cancel");
+    Canvas.pushDialog(%this);
+    validateAccountWindow.setAlpha(0);
+    validateAccountWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    if ($pref::Player::Name $= "")
+    {
+        validateAccountText.setText("Name Is Required");
+        validateAccountText2.setText("You must enter a name to login.");
+        validateAccountButton.setText("Ok");
+    }
+    else if ($Client::orsPassword $= "")
+    {
+        validateAccountText.setText("Password Is Required");
+        validateAccountText2.setText("You must enter a password to login.");
+        validateAccountButton.setText("Ok");
+    }
+    else
+    {
+        %this.startSchedule = %this.schedule(750, startProcess);
+    }
+}
+
+function validateAccountDlg::hide(%this)
+{
+    validateAccountWindow.setAlpha(1);
+    validateAccountWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function validateAccountDlg::onButton(%this)
+{
+    Cancel(%this.startSchedule);
+    rankServer.cancelRequest();
+    %this.hide();
+    if ($pref::Game::autoLogin)
+    {
+        mainMenuDlg.schedule(150, show);
+    }
+    else
+    {
+        loginDlg.schedule(150, show);
+    }
+}
+
+function validateAccountDlg::onYesButton(%this)
+{
+    %this.hide();
+    if (%this.yesMode == 0)
+    {
+        newPlayerDlg.schedule(150, show);
+    }
+    else
+    {
+        sendPasswordDlg.schedule(150, show);
+    }
+}
+
+function validateAccountDlg::startProcess(%this)
+{
+    rankServer.validateAccount($pref::Player::Name, $Client::orsPassword, "validateAccountDlg.endProcess();");
+}
+
+function validateAccountDlg::endProcess(%this)
+{
+    $rankServerId = "";
+    $playerRank = "";
+    %success = getSection(rankServer.retValue, 0, "^");
+    if (%success)
+    {
+        $rankServerId = getSection(rankServer.retValue, 1, "^");
+        $playerRank = getSection(rankServer.retValue, 2, "^");
+        %this.hide();
+        loginDlg.nextDlg.schedule(150, show);
+    }
+    else
+    {
+        %errorCode = getSection(rankServer.retValue, 1, "^");
+        if (%errorCode == 1)
+        {
+            validateAccountText.setText("Name Not Found");
+            validateAccountText2.setText("Would you like to create a new account?");
+            validateAccountButton.setVisible(0);
+            validateAccountYesButton.setVisible(1);
+            validateAccountNoButton.setVisible(1);
+            %this.yesMode = 0;
+        }
+        else if (%errorCode == 2)
+        {
+            validateAccountText.setText("Invalid Password");
+            validateAccountText2.setText("Did you forget your password?");
+            validateAccountButton.setVisible(0);
+            validateAccountYesButton.setVisible(1);
+            validateAccountNoButton.setVisible(1);
+            %this.yesMode = 1;
+        }
+        else if (%errorCode == 3)
+        {
+            validateAccountText.setText("Account Disabled");
+            validateAccountText2.setText("Please contact technical support.");
+            validateAccountButton.setText("Ok");
+        }
+        else
+        {
+            alertWindow.setText("Server Unavailable");
+            alertDlg.setMessage("You will not be ranked until the\nnext time you sign in.");
+            alertDlg.command = "loginDlg.nextDlg.schedule(150, show);";
+            %this.hide();
+            alertDlg.schedule(150, show);
+        }
+    }
+}

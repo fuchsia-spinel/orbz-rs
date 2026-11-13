@@ -1,0 +1,232 @@
+new GuiControl(filterDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(filterWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "350 345";
+        text = "Search Filter";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 62";
+            text = "Status";
+        };
+        new GuiAnimatedButtonCtrl(filterStatusButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 60";
+            hAlign = "right";
+            hAlignPadding = "30";
+            command = "filterDlg.onStatus();";
+            text = "";
+            tip = "Filter games by their status.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "Ping";
+        };
+        new GuiAnimatedButtonCtrl(filterPingButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 100";
+            hAlign = "right";
+            hAlignPadding = "30";
+            command = "filterDlg.onPing();";
+            text = "";
+            tip = "Filter games by how fast the network is between you and the server.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 142";
+            text = "Password";
+        };
+        new GuiAnimatedButtonCtrl(filterPasswordButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 140";
+            hAlign = "right";
+            hAlignPadding = "30";
+            command = "filterDlg.onPassword();";
+            text = "";
+            tip = "Filter games that have a password or not.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 182";
+            text = "Version";
+        };
+        new GuiAnimatedButtonCtrl(filterVersionButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 180";
+            hAlign = "right";
+            hAlignPadding = "30";
+            command = "filterDlg.onVersion();";
+            text = "";
+            tip = "Filter games that are running the same version of Orbz that you are or not.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 222";
+            text = "Network";
+        };
+        new GuiAnimatedButtonCtrl(filterNetworkButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 220";
+            hAlign = "right";
+            hAlignPadding = "30";
+            command = "filterDlg.onNetwork();";
+            text = "";
+            tip = "Filter games based on whether they are on the Internet, LAN, or both.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "filterDlg.onButton();";
+            text = "Save";
+            accelerator = "return";
+        };
+    };
+};
+
+function filterDlg::show(%this)
+{
+    if ($pref::Filter::status $= "")
+    {
+        $pref::Filter::status = "Any";
+    }
+    if ($pref::Filter::ping $= "")
+    {
+        $pref::Filter::ping = "Any";
+    }
+    if ($pref::Filter::password $= "")
+    {
+        $pref::Filter::password = "Any";
+    }
+    if ($pref::Filter::version $= "")
+    {
+        $pref::Filter::version = "Any";
+    }
+    if ($pref::Filter::network $= "")
+    {
+        $pref::Filter::network = "Any";
+    }
+    filterStatusButton.setText($pref::Filter::status);
+    filterPingButton.setText($pref::Filter::ping);
+    filterPasswordButton.setText($pref::Filter::password);
+    filterVersionButton.setText($pref::Filter::version);
+    filterNetworkButton.setText($pref::Filter::network);
+    Canvas.pushDialog(%this);
+    filterWindow.setAlpha(0);
+    filterWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function filterDlg::hide(%this)
+{
+    filterWindow.setAlpha(1);
+    filterWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function filterDlg::onButton(%this)
+{
+    $masterServer_count = 0;
+    %this.hide();
+    searchDlg.schedule(150, show);
+}
+
+function filterDlg::onStatus(%this)
+{
+    if ($pref::Filter::status $= "Any")
+    {
+        $pref::Filter::status = "Lobby";
+    }
+    else if ($pref::Filter::status $= "Lobby")
+    {
+        $pref::Filter::status = "In Progress";
+    }
+    else if ($pref::Filter::status $= "In Progress")
+    {
+        $pref::Filter::status = "Any";
+    }
+    filterStatusButton.setText($pref::Filter::status);
+}
+
+function filterDlg::onPing(%this)
+{
+    if ($pref::Filter::ping $= "Any")
+    {
+        $pref::Filter::ping = "2+ Stars";
+    }
+    else if ($pref::Filter::ping $= "2+ Stars")
+    {
+        $pref::Filter::ping = "3+ Stars";
+    }
+    else if ($pref::Filter::ping $= "3+ Stars")
+    {
+        $pref::Filter::ping = "4 Stars";
+    }
+    else if ($pref::Filter::ping $= "4 Stars")
+    {
+        $pref::Filter::ping = "Any";
+    }
+    filterPingButton.setText($pref::Filter::ping);
+}
+
+function filterDlg::onPassword(%this)
+{
+    if ($pref::Filter::password $= "Any")
+    {
+        $pref::Filter::password = "No";
+    }
+    else if ($pref::Filter::password $= "No")
+    {
+        $pref::Filter::password = "Any";
+    }
+    filterPasswordButton.setText($pref::Filter::password);
+}
+
+function filterDlg::onVersion(%this)
+{
+    if ($pref::Filter::version $= "Any")
+    {
+        $pref::Filter::version = "Compatible";
+    }
+    else if ($pref::Filter::version $= "Compatible")
+    {
+        $pref::Filter::version = "Any";
+    }
+    filterVersionButton.setText($pref::Filter::version);
+}
+
+function filterDlg::onNetwork(%this)
+{
+    if ($pref::Filter::network $= "Any")
+    {
+        $pref::Filter::network = "LAN";
+    }
+    else if ($pref::Filter::network $= "LAN")
+    {
+        $pref::Filter::network = "Internet";
+    }
+    else if ($pref::Filter::network $= "Internet")
+    {
+        $pref::Filter::network = "Any";
+    }
+    filterNetworkButton.setText($pref::Filter::network);
+}

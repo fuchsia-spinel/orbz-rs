@@ -1,0 +1,468 @@
+new GuiControl(videoDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiConsoleTextCtrl(videoFrameRate)
+    {
+        profile = "GuiTextProfile";
+        position = "5 5";
+        expression = "10";
+    };
+    new GuiWindowCtrl(videoWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "380 305";
+        text = "Video Options";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 62";
+            text = "Driver";
+        };
+        new GuiAnimatedButtonCtrl(videoDriverButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 60";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the video driver to use.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "Resolution";
+        };
+        new GuiAnimatedButtonCtrl(videoResolutionButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 100";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the video resolution to run the game at.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 142";
+            text = "Color Depth";
+        };
+        new GuiAnimatedButtonCtrl(videoColorDepthButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 140";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the color depth to run the game at.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 182";
+            text = "Full Screen";
+        };
+        new GuiAnimatedButtonCtrl(videoFullScreenButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 180";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Switch from full screen to windowed mode.";
+        };
+        new GuiAnimatedButtonCtrl(videoCloseButton)
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "videoDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function videoDlg::show(%this)
+{
+    videoDriverButton.load();
+    videoColorDepthButton.load();
+    videoFullScreenButton.load();
+    videoResolutionButton.load();
+    %this.updateButtonText();
+    Canvas.pushDialog(%this);
+    videoWindow.setAlpha(0);
+    videoWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    videoFrameRate.setValue("fpsMetricsCallback()");
+}
+
+function videoDlg::hide(%this)
+{
+    videoWindow.setAlpha(1);
+    videoWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function videoDlg::onClose(%this)
+{
+    if (!%this.changesNeeded())
+    {
+        %this.hide();
+        optionsDlg.schedule(150, show);
+        return;
+    }
+    %this.oldDisplayDevice = $pref::Video::displayDevice;
+    %oldFullScreen = $pref::Video::fullScreen;
+    $pref::Video::displayDevice = videoDriverButton.displayDevice;
+    $pref::Video::resolution = videoResolutionButton.Resolution;
+    $pref::Video::fullScreen = videoFullScreenButton.fullScreen;
+    %deskRes = getDesktopResolution();
+    if (!$pref::Video::fullScreen)
+    {
+        %valid = 1;
+        if (firstWord($pref::Video::resolution) >= firstWord(%deskRes))
+        {
+            %valid = 0;
+        }
+        if (getWord($pref::Video::resolution, 1) >= getWord(%deskRes, 1))
+        {
+            %valid = 0;
+        }
+        if (getWord($pref::Video::resolution, 2) != getWord(%deskRes, 2))
+        {
+            %valid = 0;
+        }
+        if (!%valid)
+        {
+            if (%oldFullScreen)
+            {
+                %newRes = %this.findHighestWindowResolution();
+                if (%newRes $= "")
+                {
+                    return;
+                }
+                $pref::Video::resolution = %newRes;
+            }
+            else
+            {
+                $pref::Video::fullScreen = 1;
+            }
+        }
+    }
+    %this.schedule(250, onClose2);
+}
+
+function videoDlg::onClose2(%this)
+{
+    if (Canvas.getContent() == playGui.getId())
+    {
+        playGui.hideControls();
+    }
+    videoDriverButton.load();
+    videoColorDepthButton.load();
+    videoFullScreenButton.load();
+    videoResolutionButton.load();
+    %this.updateButtonText();
+    onGameDeactivate();
+    %x = getWord($pref::Video::resolution, 0);
+    %y = getWord($pref::Video::resolution, 1);
+    %c = getWord($pref::Video::resolution, 2);
+    if (%this.oldDisplayDevice !$= $pref::Video::displayDevice)
+    {
+        setDisplayDevice($pref::Video::displayDevice, %x, %y, %c, $pref::Video::fullScreen);
+    }
+    else
+    {
+        setScreenMode(%x, %y, %c, $pref::Video::fullScreen);
+    }
+    if (Canvas.getContent() == playGui.getId())
+    {
+        playGui.showControls();
+    }
+    onGameReactivate();
+}
+
+function videoDlg::findHighestWindowResolution(%this)
+{
+    %driver = videoDriverButton.displayDevice;
+    %resList = getResolutionList(%driver);
+    %deskRes = getDesktopResolution();
+    for (%i = getFieldCount(%resList) - 1; %i >= 0; %i--)
+    {
+        %res = getField(%resList, %i);
+        %valid = 1;
+        if (firstWord(%res) >= firstWord(%deskRes))
+        {
+            %valid = 0;
+        }
+        if (getWord(%res, 1) >= getWord(%deskRes, 1))
+        {
+            %valid = 0;
+        }
+        if (getWord(%res, 2) != getWord(%deskRes, 2))
+        {
+            %valid = 0;
+        }
+        if (%valid)
+        {
+            return %res;
+        }
+    }
+    return "";
+}
+
+function videoDlg::updateButtonText(%this)
+{
+    if (%this.changesNeeded())
+    {
+        videoCloseButton.setText("Apply");
+    }
+    else
+    {
+        videoCloseButton.setText("Close");
+    }
+}
+
+function videoDlg::changesNeeded(%this)
+{
+    if ($pref::Video::displayDevice !$= videoDriverButton.displayDevice || $pref::Video::resolution !$= videoResolutionButton.Resolution || $pref::Video::fullScreen !$= videoFullScreenButton.fullScreen)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+function videoDriverButton::load(%this)
+{
+    %this.displayDevice = $pref::Video::displayDevice;
+    %this.update();
+    %this.dumpResolutions();
+}
+
+function videoDriverButton::update(%this)
+{
+    %str = %this.displayDevice;
+    if (%this.displayDevice !$= $pref::Video::displayDevice)
+    {
+        %str = "* " @ %str @ " *";
+    }
+    %this.setText(%str);
+}
+
+function videoDriverButton::onAction(%this)
+{
+    if ($platform !$= "windows")
+    {
+        return;
+    }
+    if (%this.displayDevice $= "OpenGL")
+    {
+        %newDevice = "D3D";
+    }
+    else
+    {
+        %newDevice = "OpenGL";
+    }
+    %resList = getResolutionList(%newDevice);
+    if (%resList $= "")
+    {
+        return;
+    }
+    %this.displayDevice = %newDevice;
+    %this.update();
+    %this.dumpResolutions();
+    videoResolutionButton.validate();
+    videoDlg.updateButtonText();
+}
+
+function videoDriverButton::dumpResolutions(%this)
+{
+}
+
+function videoResolutionButton::load(%this)
+{
+    %this.Resolution = $pref::Video::resolution;
+    %this.update();
+}
+
+function videoResolutionButton::update(%this)
+{
+    %res = getWord(%this.Resolution, 0) @ "x" @ getWord(%this.Resolution, 1);
+    if (%this.Resolution !$= $pref::Video::resolution)
+    {
+        %res = "* " @ %res @ " *";
+    }
+    %this.setText(%res);
+}
+
+function videoResolutionButton::onAction(%this)
+{
+    %currentRes = %this.Resolution;
+    %driver = videoDriverButton.displayDevice;
+    %resList = getResolutionList(%driver);
+    %resCount = getFieldCount(%resList);
+    %currentIndex = -1;
+    for (%i = 0; %i < %resCount; %i++)
+    {
+        if (getField(%resList, %i) $= %currentRes)
+        {
+            %currentIdx = %i;
+        }
+    }
+    %cont = 1;
+    %checkedCount = 0;
+    %newRes = "";
+    while (%cont && %checkedCount < %resCount)
+    {
+        %currentIdx++;
+        if (%currentIdx >= %resCount)
+        {
+            %currentIdx = 0;
+        }
+        %checkedCount++;
+        %res = getField(%resList, %currentIdx);
+        if (%this.isValidRes(%res))
+        {
+            %newRes = %res;
+            %cont = 0;
+        }
+    }
+    if (%newRes $= "")
+    {
+        if (%this.Resolution $= "")
+        {
+            error("Unable to find a compatible resolution!");
+        }
+        return;
+    }
+    %this.Resolution = %newRes;
+    %this.update();
+    videoDlg.updateButtonText();
+}
+
+function videoResolutionButton::validate(%this)
+{
+    %res = getWord(%this.Resolution, 0) @ " " @ getWord(%this.Resolution, 1) @ " " @ videoColorDepthButton.colorDepth;
+    if (%this.isValidRes(%res))
+    {
+        %this.Resolution = %res;
+        return;
+    }
+    %this.Resolution = "";
+    %this.onAction();
+    videoColorDepthButton.colorDepth = getWord(%this.Resolution, 2);
+    videoColorDepthButton.update();
+}
+
+function videoResolutionButton::isValidRes(%this, %res)
+{
+    %resList = getResolutionList(videoDriverButton.displayDevice);
+    %idx = -1;
+    for (%i = 0; %i < getFieldCount(%resList); %i++)
+    {
+        if (getField(%resList, %i) $= %res)
+        {
+            %idx = %i;
+        }
+    }
+    if (%idx == -1)
+    {
+        return 0;
+    }
+    %valid = 1;
+    if (getWord(%res, 2) != videoColorDepthButton.colorDepth)
+    {
+        %valid = 0;
+    }
+    if (getWord(%res, 0) < 800)
+    {
+        %valid = 0;
+    }
+    if (getWord(%res, 1) < 600)
+    {
+        %valid = 0;
+    }
+    return %valid;
+}
+
+function videoColorDepthButton::load(%this)
+{
+    %this.colorDepth = getWord($pref::Video::resolution, 2);
+    %this.update();
+}
+
+function videoColorDepthButton::update(%this)
+{
+    if ($platform $= "x86UNIX")
+    {
+        %this.setText("N/A");
+        return;
+    }
+    %str = %this.colorDepth;
+    if (%this.colorDepth != getWord($pref::Video::resolution, 2))
+    {
+        %str = "* " @ %str @ " *";
+    }
+    %this.setText(%str);
+}
+
+function videoColorDepthButton::onAction(%this)
+{
+    if ($platform $= "x86UNIX")
+    {
+        return;
+    }
+    if (%this.colorDepth == 16 && $pref::Video::only16)
+    {
+        return;
+    }
+    if (%this.colorDepth == 16)
+    {
+        %this.colorDepth = 32;
+    }
+    else
+    {
+        %this.colorDepth = 16;
+    }
+    %this.update();
+    videoResolutionButton.validate();
+    videoDlg.updateButtonText();
+}
+
+function videoFullScreenButton::load(%this)
+{
+    %this.fullScreen = $pref::Video::fullScreen;
+    %this.update();
+}
+
+function videoFullScreenButton::update(%this)
+{
+    if (%this.fullScreen)
+    {
+        %str = "Yes";
+    }
+    else
+    {
+        %str = "No";
+    }
+    if (%this.fullScreen != $pref::Video::fullScreen)
+    {
+        %str = "* " @ %str @ " *";
+    }
+    %this.setText(%str);
+}
+
+function videoFullScreenButton::onAction(%this)
+{
+    %this.fullScreen = !%this.fullScreen;
+    %this.update();
+    videoResolutionButton.validate();
+    videoDlg.updateButtonText();
+}

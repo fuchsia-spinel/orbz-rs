@@ -1,0 +1,79 @@
+new GuiControl(alertDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(alertWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "360 150";
+        minExtent = "360 150";
+        text = "";
+        canMove = "1";
+        new GuiMLTextCtrl(alertText)
+        {
+            profile = "orbzTextProfile";
+            hAlign = "width";
+            hAlignPadding = "30";
+            position = "30 60";
+            lineSpacing = "2";
+            allowColorChars = "0";
+            maxChars = "-1";
+            lineCount = "0";
+        };
+        new GuiAnimatedButtonCtrl(alertButton)
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "alertDlg.onOK();";
+            text = "Ok";
+            accelerator = "escape";
+        };
+    };
+};
+
+function alertDlg::show(%this)
+{
+    Canvas.pushDialog(%this);
+    %this.reflow();
+    alertWindow.setAlpha(0);
+    alertWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function alertDlg::hide(%this)
+{
+    alertWindow.setAlpha(1);
+    alertWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+    alertButton.schedule($pref::Interface::fadeTime + 50, setText, "Ok");
+}
+
+function alertDlg::reflow(%this)
+{
+    %x = getWord(alertWindow.getPosition(), 0);
+    %w = getWord(alertWindow.getExtent(), 0);
+    %h = getWord(alertWindow.minExtent, 1) + (alertText.lineCount * 22);
+    %y = (getWord($pref::Video::resolution, 1) - %h) / 2;
+    alertWindow.resize(%x, %y, %w, %h);
+}
+
+function alertDlg::onOK(%this)
+{
+    %this.hide();
+    eval(%this.command);
+}
+
+function alertDlg::setMessage(%this, %msg)
+{
+    alertText.lineCount = getRecordCount(%msg);
+    alertText.setText("<just:center>" @ %msg);
+}
+
+function alertDlg::setButton(%this, %text)
+{
+    alertButton.setText(%text);
+}

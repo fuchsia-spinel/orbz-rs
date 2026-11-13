@@ -1,0 +1,9 @@
+[package]
+name = "orbz-gui"
+version = "0.1.0"
+edition = "2021"
+description = "The Orbz GUI: control tree, profiles, layout, software rendering and the canvas console API"
+
+[dependencies]
+torquescript = { path = "../torquescript" }
+orbz-gfx = { path = "../orbz-gfx" }

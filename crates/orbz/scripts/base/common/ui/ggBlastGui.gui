@@ -1,0 +1,23 @@
+new GuiControl(ggBlastGui)
+{
+    profile = "GuiContentProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiBitmapCtrl(ggBlastBackground)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./ui/ggblast.jpg";
+        hAlign = "width";
+        vAlign = "height";
+    };
+};
+
+function ggBlastGui::show(%unused)
+{
+}
+
+function ggBlastGui::hide(%unused)
+{
+    ggBlastBackground.setAlpha(1);
+    ggBlastBackground.animateAlpha(0, 0, $pref::Interface::fadeTime);
+}

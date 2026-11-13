@@ -1,0 +1,7 @@
+[package]
+name = "orbz-gfx"
+version = "0.1.0"
+edition = "2021"
+description = "Std-only 2D graphics for the Orbz port: image decoders (PNG, JPEG, BMP), PNG encoder, bitmap fonts and a software blitter"
+
+[dependencies]

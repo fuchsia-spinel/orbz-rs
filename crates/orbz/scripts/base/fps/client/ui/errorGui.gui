@@ -1,0 +1,37 @@
+new GuiControl(errorGui)
+{
+    profile = "orbzContentProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiBitmapCtrl(errorBackground)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./orbz/background.jpg";
+        hAlign = "width";
+        vAlign = "height";
+        alpha = "0";
+    };
+};
+
+function errorGui::show(%this)
+{
+    Canvas.setContent(%this);
+    errorBackground.setAlpha(0);
+    errorBackground.animateAlpha(1, 0, $pref::Interface::fadeTime);
+}
+
+function errorGui::hide(%this)
+{
+    errorBackground.setAlpha(1);
+    errorBackground.animateAlpha(0, 0, $pref::Interface::fadeTime);
+}
+
+function errorGui::onCancel(%this)
+{
+    %this.hideControls();
+    if (%this.backCommand $= "")
+    {
+        %this.backCommand = backToMainMenu;
+    }
+    schedule(350, 0, %this.backCommand);
+}

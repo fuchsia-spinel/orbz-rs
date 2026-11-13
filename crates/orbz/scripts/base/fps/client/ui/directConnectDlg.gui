@@ -1,0 +1,146 @@
+new GuiControl(directConnectDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(directConnectWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "400 270";
+        text = "Direct Connect";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            hAlign = "width";
+            position = "0 50";
+            text = "Enter the IP Address and optional";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            hAlign = "width";
+            position = "0 70";
+            text = "password for the server you wish to join.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 112";
+            text = "Address";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "130 110";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl(directAddressText)
+        {
+            profile = "orbzTextEditProfile";
+            position = "137 111";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            variable = "pref::Server::directAddress";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 152";
+            text = "Password";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "130 150";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl(directPasswordText)
+        {
+            profile = "orbzTextEditProfile";
+            position = "137 151";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            Password = "1";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "directConnectDlg.onBack();";
+            text = "Close";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "directConnectDlg.onAccept();";
+            text = "Join";
+            accelerator = "return";
+        };
+    };
+};
+
+function directConnectDlg::show(%this)
+{
+    Canvas.pushDialog(%this);
+    %this.showControls();
+}
+
+function directConnectDlg::hide(%this)
+{
+    %this.hideControls();
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function directConnectDlg::showControls(%this)
+{
+    directConnectWindow.setAlpha(0);
+    directConnectWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function directConnectDlg::hideControls(%this)
+{
+    directConnectWindow.setAlpha(1);
+    directConnectWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function directConnectDlg::onAccept(%this)
+{
+    if (!isProductRegistered() && isFreePlayExpired())
+    {
+        %this.hide();
+        freePlayExpiredDlg.command = "directConnectDlg.schedule(150, show);";
+        freePlayExpiredDlg.schedule(150, show);
+        return;
+    }
+    %address = directAddressText.getValue();
+    %password = directPasswordText.getValue();
+    if (%address $= "")
+    {
+        return;
+    }
+    %this.hide();
+    mainMenuGui.startingDlg = %this;
+    schedule(250, 0, connectToLobby, %address, %password);
+}
+
+function directConnectDlg::onBack(%this)
+{
+    %this.hide();
+    playMenuDlg.schedule(150, show);
+}

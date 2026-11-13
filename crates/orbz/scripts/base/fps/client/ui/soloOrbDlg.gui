@@ -1,0 +1,132 @@
+new GuiControl(soloOrbDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(soloOrbWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "360 308";
+        text = "Select Orb";
+        canMove = "1";
+        new GuiMLTextCtrl(soloOrbTip)
+        {
+            profile = "orbzTextProfile";
+            hAlign = "width";
+            hAlignPadding = "30";
+            position = "30 50";
+            lineSpacing = "2";
+            allowColorChars = "0";
+            maxChars = "-1";
+            lineCount = "0";
+        };
+        new GuiObjectViewCtrl(soloOrbOrbView)
+        {
+            profile = "GuiDefaultProfile";
+            position = "0 96";
+            extent = "138 108";
+            hAlign = "center";
+        };
+        new GuiTextCtrl(soloOrbOrbName)
+        {
+            profile = "orbzCenteredTextProfile";
+            hAlign = "width";
+            position = "0 204";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            profile = "orbzLeftArrowButtonProfile";
+            position = "66 132";
+            extent = "26 26";
+            command = "soloOrbDlg.onPreviousOrb();";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            profile = "orbzRightArrowButtonProfile";
+            position = "130 132";
+            hAlign = "right";
+            hAlignPadding = "66";
+            extent = "26 26";
+            command = "soloOrbDlg.onNextOrb();";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "soloOrbDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function soloOrbDlg::show(%this)
+{
+    if ($pref::Player::orb > getMaxOrbs() - 1)
+    {
+        $pref::Player::orb = 0;
+    }
+    Canvas.pushDialog(%this);
+    if (%this.unlock)
+    {
+        %tip = "<just:center><font:Arial Rounded MT Bold:22>You've unlocked a new orb!";
+        %this.unlock = 0;
+    }
+    else
+    {
+        %tip = "<just:center><font:Arial Rounded MT Bold:18>Select an orb to play with\nusing the arrow buttons.";
+    }
+    soloOrbTip.setText(%tip);
+    soloOrbOrbView.setVisible(0);
+    %this.showOrbDetails();
+    soloOrbWindow.setAlpha(0);
+    soloOrbWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    soloOrbOrbView.schedule($pref::Interface::dialogFadeTime, setVisible, 1);
+}
+
+function soloOrbDlg::hide(%this)
+{
+    soloOrbOrbView.setVisible(0);
+    soloOrbWindow.setAlpha(1);
+    soloOrbWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function soloOrbDlg::onClose(%this)
+{
+    %this.hide();
+    soloDlg.schedule(150, show);
+}
+
+function soloOrbDlg::showOrbDetails(%this)
+{
+    soloOrbOrbView.load("fps/data/shapes/ball/" @ $Client::orbFile[$pref::Player::orb]);
+    soloOrbOrbView.setCameraDistance(3.1);
+    soloOrbOrbName.setText($Client::orbName[$pref::Player::orb]);
+}
+
+function soloOrbDlg::OnNextOrb(%this)
+{
+    $pref::Player::orb++;
+    if ($pref::Player::orb > getMaxOrbs() - 1)
+    {
+        $pref::Player::orb = 0;
+    }
+    %this.showOrbDetails();
+}
+
+function soloOrbDlg::OnPreviousOrb(%this)
+{
+    $pref::Player::orb--;
+    if ($pref::Player::orb < 0)
+    {
+        $pref::Player::orb = getMaxOrbs() - 1;
+    }
+    %this.showOrbDetails();
+}

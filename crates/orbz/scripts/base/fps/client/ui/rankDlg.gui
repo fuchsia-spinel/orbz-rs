@@ -1,0 +1,367 @@
+new GuiControl(rankDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(rankWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "height";
+        position = "0 50";
+        vAlignPadding = "50";
+        extent = "640 480";
+        text = "Player Ranks";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "38 55";
+            text = "Rank";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "95 55";
+            text = "Player";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "325 55";
+            text = "Wins";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "385 55";
+            text = "Matches";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "495 55";
+            text = "Targets";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 80";
+            hAlign = "width";
+            hAlignPadding = "30";
+            vAlign = "height";
+            vAlignPadding = "132";
+            new GuiScrollCtrl(rankScroll)
+            {
+                profile = "orbzScrollProfile";
+                position = "5 5";
+                hAlign = "width";
+                hAlignPadding = "5";
+                vAlign = "height";
+                vAlignPadding = "5";
+                willFirstRespond = "1";
+                hScrollBar = "dynamic";
+                vScrollBar = "alwaysOn";
+                constantThumbHeight = "0";
+                defaultLineHeight = "15";
+                childMargin = "0 0";
+                new GuiTextListCtrl(rankList)
+                {
+                    profile = "orbzTextArrayProfile";
+                    position = "0 0";
+                    enumerate = "0";
+                    resizeCell = "1";
+                    columns = "-1 0 55 295 370 455";
+                    fitParentWidth = "1";
+                    clipColumnText = "0";
+                    noDuplicates = "false";
+                };
+            };
+        };
+        new GuiTextCtrl(playerRangeText)
+        {
+            profile = "orbzSmallerTextProfile";
+            text = "";
+            position = "40 0";
+            hAlign = "width";
+            hAlignPadding = "40";
+            vAlign = "bottom";
+            vAlignPadding = "112";
+            extent = "0 22";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 0";
+            hAlign = "width";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "80";
+            extent = "0 30";
+            new GuiTextCtrl(rankText)
+            {
+                profile = "orbzTextProfile";
+                position = "9 1";
+                text = "";
+            };
+            new GuiTextCtrl(nameText)
+            {
+                profile = "orbzTextProfile";
+                position = "64 1";
+                text = "";
+            };
+            new GuiTextCtrl(winsText)
+            {
+                profile = "orbzTextProfile";
+                position = "304 1";
+                text = "";
+            };
+            new GuiTextCtrl(matchesText)
+            {
+                profile = "orbzTextProfile";
+                position = "379 1";
+                text = "";
+            };
+            new GuiTextCtrl(targetsText)
+            {
+                profile = "orbzTextProfile";
+                position = "464 1";
+                text = "";
+            };
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "40 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "rankDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl(prevPageButton)
+        {
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            hAlign = "center";
+            hAlignPadding = "-71";
+            profile = "windowButtonProfile";
+            command = "rankDlg.onPrevious();";
+            text = "< Prev";
+            accelerator = "";
+        };
+        new GuiAnimatedButtonCtrl(nextPageButton)
+        {
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            hAlign = "center";
+            hAlignPadding = "71";
+            profile = "windowButtonProfile";
+            command = "rankDlg.onNext();";
+            text = "Next >";
+            accelerator = "";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "40";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "rankDlg.onProfile();";
+            text = "Profile";
+            accelerator = "return";
+        };
+    };
+};
+
+function rankList::update(%this, %nbrReturned, %listData)
+{
+    %index = %this.getSelectedId();
+    %this.clear();
+    for (%i = 0; %i < %nbrReturned; %i++)
+    {
+        %chunk = %i * 7;
+        %id = getSection(%listData, %chunk + 2, "^");
+        %rank = getSection(%listData, %chunk + 3, "^");
+        %name = getSection(%listData, %chunk + 4, "^");
+        %matches = getSection(%listData, %chunk + 5, "^");
+        %wins = getSection(%listData, %chunk + 6, "^");
+        %targets = getSection(%listData, %chunk + 7, "^");
+        %this.addRow(%i, %id TAB %rank TAB %name TAB %wins TAB %matches TAB %targets);
+    }
+    %row = %this.getRowNumById(%index);
+    if (%row == -1)
+    {
+        %row = 0;
+    }
+    %this.setSelectedRow(%row);
+    %this.scrollVisible(%row);
+}
+
+function rankDlg::updateStatus(%this, %msg)
+{
+    rankList.clear();
+    rankList.addRow(-1, " " TAB %msg TAB " " TAB " " TAB " ");
+}
+
+function rankDlg::startProcess(%this)
+{
+    %this.updateStatus("Contacting ranking server");
+    nextPageButton.active = 0;
+    prevPageButton.active = 0;
+    rankServer.getPlayerRange(%this.rankStart, %this.rankStart + %this.pageSize - 1, "rankDlg.endProcess();");
+}
+
+function rankDlg::endProcess(%this)
+{
+    %success = getSection(rankServer.retValue, 0, "^");
+    %nbrReturned = 0;
+    if (%success)
+    {
+        %nbrReturned = getSection(rankServer.retValue, 1, "^");
+        %listData = rankServer.retValue;
+        nextPageButton.active = %nbrReturned == %this.pageSize;
+        prevPageButton.active = %this.rankStart > 1;
+    }
+    else
+    {
+        %this.updateStatus("Unable to connect");
+        nextPageButton.active = 0;
+        prevPageButton.active = 0;
+    }
+    rankList.update(%nbrReturned, %listData);
+    if (rankList.rowCount() == 0)
+    {
+        %this.updateStatus("No player data");
+        playerRangeText.setText("");
+    }
+    else
+    {
+        %msg = (("(Ranked players " @ %this.rankStart) SPC "to" SPC %this.rankStart + %nbrReturned - 1) @ ")";
+        %msg = %msg @ "        (Statistics reflect the last month of play)";
+        playerRangeText.setText(%msg);
+    }
+    if (rankText.getValue $= "")
+    {
+        if ($rankServerId)
+        {
+            %this.startLookup($rankServerId);
+            rankText.setProfile("orbzTextProfile");
+        }
+        else
+        {
+            rankText.setProfile("orbzSmallerTextProfile");
+            rankText.setText("You must be a registered player to have an Orbz ranking.");
+        }
+    }
+}
+
+function rankDlg::onPrevious(%this)
+{
+    if (!prevPageButton.active)
+    {
+        return;
+    }
+    %this.rankStart -= %this.pageSize;
+    %this.startProcess();
+}
+
+function rankDlg::onNext(%this)
+{
+    if (!nextPageButton.active)
+    {
+        return;
+    }
+    %this.rankStart += %this.pageSize;
+    %this.startProcess();
+}
+
+function rankDlg::show(%this)
+{
+    rankText.setText("");
+    nameText.setText("");
+    matchesText.setText("");
+    winsText.setText("");
+    targetsText.setText("");
+    Canvas.pushDialog(%this);
+    %this.showControls();
+    %this.rankStart = 1;
+    %this.pageSize = 50;
+    %this.startProcess();
+}
+
+function rankDlg::hide(%this)
+{
+    %this.hideControls();
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function rankDlg::showControls(%this)
+{
+    rankWindow.setAlpha(0);
+    rankWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function rankDlg::hideControls(%this)
+{
+    rankWindow.setAlpha(1);
+    rankWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function rankDlg::onProfile(%this)
+{
+    %this.hide();
+    updateProfileDlg.schedule(150, show);
+}
+
+function rankDlg::onClose(%this)
+{
+    %this.hide();
+    playMenuDlg.schedule(150, show);
+}
+
+function rankDlg::startLookup(%this, %playerId)
+{
+    rankServer.lookupPlayer(%playerId, "rankDlg.endLookup();");
+}
+
+function rankDlg::endLookup(%this, %playerId)
+{
+    if (!getSection(%data, 3, "^") == $playerRankId)
+    {
+        return;
+    }
+    %data = rankServer.retValue;
+    %success = getSection(%data, 0, "^");
+    if (%success)
+    {
+        rankText.setText(getSection(%data, 1, "^"));
+        nameText.setText(getSection(%data, 3, "^"));
+        matchesText.setText(getSection(%data, 4, "^"));
+        winsText.setText(getSection(%data, 5, "^"));
+        targetsText.setText(getSection(%data, 6, "^"));
+    }
+}
+
+function rankDlg::startLookupDialog(%this)
+{
+    rankServer.lookupPlayer(%playerId, "rankDlg.endLookup();");
+}
+
+function rankDlg::endLookupDialog(%this, %playerId)
+{
+    if (!getSection(%data, 3, "^") == $playerRankId)
+    {
+        return;
+    }
+    %data = rankServer.retValue;
+    %success = getSection(%data, 0, "^");
+    if (%success)
+    {
+        alertWindow.setText("vvv");
+        alertDlg.setMessage("You are already an observer.");
+        alertDlg.command = "quitDlg.schedule(150, show);";
+        alertDlg.schedule(150, show);
+    }
+}

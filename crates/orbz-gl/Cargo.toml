@@ -1,0 +1,15 @@
+[package]
+name = "orbz-gl"
+version = "0.1.0"
+edition = "2021"
+description = "Hardware renderer for the Orbz port: an OpenGL 2.1 backend for orbz-world batches (EGL on Linux, WGL on Windows; no external crates)"
+
+[dependencies]
+orbz-sdl = { path = "../orbz-sdl" }
+orbz-world = { path = "../orbz-world" }
+
+[dev-dependencies]
+orbz-gfx = { path = "../orbz-gfx" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wgl_check)'] }

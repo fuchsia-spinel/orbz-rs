@@ -1,0 +1,11 @@
+addMaterialMapping("fps/data/terrains/grass1", "sound: 1", "bounceElasticity: 0.0", "bounceFriction: 0.0", "color: 0.50 1.00 0.50 0.3 0.3");
+addMaterialMapping("fps/data/terrains/grass2", "sound: 1", "bounceElasticity: 0.0", "bounceFriction: 0.0", "color: 0.00 1.00 0.00 0.3 0.3");
+addMaterialMapping("fps/data/terrains/sand1", "sound: 1", "bounceElasticity: -0.1", "bounceFriction: 0.3", "color: 1.00 1.00 0.50 0.3 0.3");
+addMaterialMapping("fps/data/terrains/sand2", "sound: 1", "bounceElasticity: -0.1", "bounceFriction: 0.3", "color: 1.00 1.00 0.50 0.3 0.3");
+addMaterialMapping("fps/data/terrains/ice1", "sound: 1", "bounceElasticity: 0.1", "bounceFriction: -0.3");
+addMaterialMapping("fps/data/terrains/snow1", "sound: 1", "bounceElasticity: 0.0", "bounceFriction: 0.1", "color: 1.00 1.00 1.00 0.3 0.3");
+addMaterialMapping("fps/data/terrains/snow2", "sound: 0", "bounceElasticity: 0.0", "bounceFriction: 0.1", "color: 1.00 1.00 1.00 0.3 0.3");
+addMaterialMapping("fps/data/terrains/road1", "sound: 3", "bounceElasticity: 0.1", "bounceFriction: -0.1");
+addMaterialMapping("fps/data/terrains/cem1", "sound: 3", "bounceElasticity: 0.1", "bounceFriction: -0.1");
+addMaterialMapping("fps/data/terrains/road2", "sound: 0", "bounceElasticity: -0.2", "bounceFriction: 0.08", "color: 0.30 0.30 0.00 0.3 0.3");
+addMaterialMapping("fps/data/terrains/road3", "sound: 3", "bounceElasticity: 0.1", "bounceFriction: -0.1");

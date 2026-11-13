@@ -1,0 +1,16 @@
+[package]
+name = "orbz-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Replacement for Orbz's built-in encrypt(): XChaCha20-Poly1305 with context binding, plus the legacy bit-flip transform for compatibility tests"
+
+[features]
+default = ["aead"]
+# The real cipher. Disable only to build the std-only helpers (legacy, base64url).
+aead = ["dep:chacha20poly1305", "dep:argon2", "dep:zeroize"]
+
+[dependencies]
+chacha20poly1305 = { version = "0.10", optional = true }   # XChaCha20-Poly1305 (RustCrypto, audited)
+argon2 = { version = "0.5", optional = true }              # passphrase -> key (Argon2id)
+zeroize = { version = "1", optional = true, features = ["derive"] }

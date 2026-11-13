@@ -1,0 +1,264 @@
+new GuiControl(quitDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(quitWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "250 425";
+        maxExtent = "250 425";
+        minExtent = "250 365";
+        text = "Game Menu";
+        canMove = "1";
+        new GuiAnimatedButtonCtrl(quitDlgObserveButton)
+        {
+            position = "0 55";
+            startPosition = "0 55";
+            hAlign = "center";
+            profile = "observeButtonProfile";
+            command = "quitDlg.onObserve();";
+            tip = "Stop playing the game and observe the match.";
+        };
+        new GuiAnimatedButtonCtrl(quitDlgHelpButton)
+        {
+            position = "0 115";
+            startPosition = "0 115";
+            hAlign = "center";
+            profile = "helpButtonProfile";
+            command = "quitDlg.onHelp();";
+            tip = "Having trouble? Look here first.";
+        };
+        new GuiAnimatedButtonCtrl(quitDlgOptionsButton)
+        {
+            position = "0 175";
+            startPosition = "0 175";
+            hAlign = "center";
+            profile = "optionsButtonProfile";
+            command = "quitDlg.onOptions();";
+            tip = "All of the game options are available here.";
+        };
+        new GuiAnimatedButtonCtrl(quitDlgReturnToLobbyButton)
+        {
+            position = "0 235";
+            startPosition = "0 235";
+            hAlign = "center";
+            profile = "lobbyButtonProfile";
+            command = "quitDlg.onLobby();";
+            tip = "End the match and return to the lobby.";
+        };
+        new GuiAnimatedButtonCtrl(quitDlgMainMenuButton)
+        {
+            position = "0 235";
+            startPosition = "0 235";
+            hAlign = "center";
+            profile = "mainButtonProfile";
+            command = "quitDlg.onMain();";
+            tip = "Exit to the Main Menu.";
+        };
+        new GuiAnimatedButtonCtrl(quitDlgQuitButton)
+        {
+            position = "0 295";
+            startPosition = "0 295";
+            hAlign = "center";
+            profile = "quitButtonProfile";
+            command = "quitDlg.onQuit();";
+            tip = "Quit Orbz and return to the desktop.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "quitDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+            tip = "Close this dialog and resume playing.";
+        };
+    };
+};
+
+function quitDlg::show(%this)
+{
+    if (nextRoundWindow.getAlpha() > 0)
+    {
+        nextRoundWindow.setAlpha(0);
+    }
+    if (spectatorMessageHud.isVisible())
+    {
+        spectatorMessageHud.setVisible(0);
+    }
+    powerBarHud.visible = 0;
+    quitWindow.setAlpha(0);
+    Canvas.pushDialog(%this, 1);
+    %x = getWord(quitWindow.getPosition(), 0);
+    %y = getWord(quitWindow.getPosition(), 1);
+    %w = getWord(quitWindow.getExtent(), 0);
+    %h = getWord(quitWindow.getExtent(), 1);
+    if (!$Client::singlePlayer)
+    {
+        quitDlgObserveButton.setVisible(1);
+        quitDlgHelpButton.position = quitDlgHelpButton.startPosition;
+        quitDlgOptionsButton.position = quitDlgOptionsButton.startPosition;
+        quitDlgReturnToLobbyButton.position = quitDlgReturnToLobbyButton.startPosition;
+        quitDlgMainMenuButton.position = quitDlgMainMenuButton.startPosition;
+        quitDlgQuitButton.position = quitDlgQuitButton.startPosition;
+        %h = getWord(quitWindow.maxExtent, 1);
+    }
+    else
+    {
+        quitDlgObserveButton.setVisible(0);
+        quitDlgHelpButton.position = quitDlgObserveButton.startPosition;
+        quitDlgOptionsButton.position = quitDlgHelpButton.startPosition;
+        quitDlgReturnToLobbyButton.position = quitDlgOptionsButton.startPosition;
+        quitDlgMainMenuButton.position = quitDlgOptionsButton.startPosition;
+        quitDlgQuitButton.position = quitDlgMainMenuButton.startPosition;
+        %h = getWord(quitWindow.minExtent, 1);
+    }
+    quitWindow.resize(%x, %y, %w, %h);
+    if (playerList_isLocalPlayerTheHost() && !$Client::singlePlayer)
+    {
+        quitDlgReturnToLobbyButton.visible = 1;
+        quitDlgMainMenuButton.visible = 0;
+    }
+    else
+    {
+        quitDlgReturnToLobbyButton.visible = 0;
+        quitDlgMainMenuButton.visible = 1;
+    }
+    quitWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function quitDlg::hide(%this)
+{
+    quitWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule(125, popDialog, %this);
+}
+
+function quitDlg::onWake(%this)
+{
+    MoveMap.pop();
+}
+
+function quitDlg::onClose(%this)
+{
+    MoveMap.push();
+    %this.hide();
+}
+
+function quitDlg::onHelp(%this)
+{
+    HelpDlg.toggle();
+}
+
+function quitDlg::onObserve(%this)
+{
+    if (playGui.endingRound)
+    {
+        return;
+    }
+    %this.hide();
+    if ($Client::isSpectating)
+    {
+        alertWindow.setText("Observe");
+        alertDlg.setMessage("You are already an observer.");
+        alertDlg.command = "quitDlg.schedule(150, show);";
+        alertDlg.schedule(150, show);
+    }
+    else
+    {
+        questionWindow.setText("Observe");
+        questionDlg.setMessage("Are you sure you want to\nbecome an observer\nin this match?");
+        questionDlg.noCommand = "quitDlg.schedule(150, show);";
+        questionDlg.yesCommand = "quitDlg.startObserve();";
+        questionDlg.schedule(150, show);
+    }
+}
+
+function quitDlg::onOptions(%this)
+{
+    %this.hide();
+    optionsDlg.lastDlg = %this;
+    optionsDlg.schedule(150, show);
+}
+
+function quitDlg::onLobby(%this)
+{
+    if (playGui.endingRound)
+    {
+        return;
+    }
+    %this.hide();
+    questionWindow.setText("Return to Lobby");
+    questionDlg.setMessage("Are you sure you want to\nreturn to the Lobby?");
+    questionDlg.noCommand = "quitDlg.schedule(150, show);";
+    questionDlg.yesCommand = "quitDlg.startLobby();";
+    questionDlg.schedule(150, show);
+}
+
+function quitDlg::onMain(%this)
+{
+    %this.hide();
+    questionWindow.setText("Return to Main Menu");
+    questionDlg.setMessage("Are you sure you want to\nexit to the Main Menu?");
+    questionDlg.noCommand = "quitDlg.schedule(150, show);";
+    questionDlg.yesCommand = "quitDlg.startMain();";
+    questionDlg.schedule(150, show);
+}
+
+function quitDlg::onQuit(%this)
+{
+    %this.hide();
+    questionWindow.setText("Quit");
+    questionDlg.setMessage("Are you sure you want to\nquit the game?");
+    questionDlg.noCommand = "quitDlg.schedule(150, show);";
+    questionDlg.yesCommand = "quitDlg.startQuit();";
+    questionDlg.schedule(150, show);
+}
+
+function quitDlg::startObserve(%this)
+{
+    MoveMap.push();
+    questionDlg.hide();
+    playGui.skipSpectatorMessage = 1;
+    playGui.hideControls();
+    commandToServer('switchToObserver');
+}
+
+function quitDlg::startLobby(%this)
+{
+    fadeMusic();
+    %this.hide();
+    playGui.hide();
+    lobbyGui.fadeIn = 0;
+    loadingGui.fadeOut = 0;
+    loadingGui.skipLoadingWindow = 1;
+    loadingGui.schedule($pref::Interface::fadeTime + 300, show, "Loading Lobby", 0);
+    schedule(($pref::Interface::fadeTime * 2) + 500, 0, commandToServer, 'returnToLobby');
+}
+
+function quitDlg::startMain(%this)
+{
+    fadeMusic();
+    %this.hide();
+    playGui.hide();
+    schedule(350, 0, loadMainMenu, 1);
+}
+
+function quitDlg::startQuit(%this)
+{
+    fadeMusic();
+    %this.hide();
+    playGui.hide();
+    if (!isProductRegistered() && isExitGuiSupported())
+    {
+        exitGui.schedule($pref::Interface::fadeTime, show);
+    }
+    else
+    {
+        schedule($pref::Interface::fadeTime, 0, quit);
+    }
+}

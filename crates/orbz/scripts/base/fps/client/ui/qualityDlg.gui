@@ -1,0 +1,456 @@
+new GuiControl(qualityDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiConsoleTextCtrl(qualityFrameRate)
+    {
+        profile = "GuiTextProfile";
+        position = "5 5";
+        expression = "10";
+    };
+    new GuiWindowCtrl(qualityWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "400 425";
+        text = "Quality Options";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 62";
+            text = "Visible Distance";
+        };
+        new GuiAnimatedButtonCtrl(qualityVisibleDistanceButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 60";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set how far you can see into the distance.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "Terrain Detail";
+        };
+        new GuiAnimatedButtonCtrl(qualityTerrainDetailButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 100";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set how detailed the terrain will be.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 142";
+            text = "Particle Detail";
+        };
+        new GuiAnimatedButtonCtrl(qualityParticleDetailButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 140";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set how much detail will be shown for particles.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 182";
+            text = "Shape Detail";
+        };
+        new GuiAnimatedButtonCtrl(qualityShapeDetailButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 180";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set how much detail will be used for shapes.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 222";
+            text = "Cloud Detail";
+        };
+        new GuiAnimatedButtonCtrl(qualityCloudDetailButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 220";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set how many layers of clouds will be displayed.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 262";
+            text = "Vertical Sync";
+        };
+        new GuiAnimatedButtonCtrl(qualityVerticalSyncButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 260";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set whether your monitor should vertically synchronize each frame.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 302";
+            text = "Brightness";
+        };
+        new GuiAnimatedButtonCtrl(qualityBrightnessButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 300";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the brightness of the display.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "qualityDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function qualityDlg::show(%this)
+{
+    qualityVisibleDistanceButton.update();
+    qualityTerrainDetailButton.update();
+    qualityParticleDetailButton.update();
+    qualityShapeDetailButton.update();
+    qualityCloudDetailButton.update();
+    qualityVerticalSyncButton.update();
+    qualityBrightnessButton.update();
+    Canvas.pushDialog(%this);
+    qualityWindow.setAlpha(0);
+    qualityWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    qualityFrameRate.setValue("fpsMetricsCallback()");
+}
+
+function qualityDlg::hide(%this)
+{
+    qualityWindow.setAlpha(1);
+    qualityWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function qualityDlg::onClose(%this)
+{
+    %this.hide();
+    qualityPresetDlg.schedule(150, show);
+}
+
+function qualityVerticalSyncButton::onAction(%this)
+{
+    if ($platform !$= "windows")
+    {
+        return;
+    }
+    $pref::Video::disableVerticalSync = !$pref::Video::disableVerticalSync;
+    %this.update();
+    setVerticalSync(!$pref::Video::disableVerticalSync);
+}
+
+function qualityVerticalSyncButton::update(%this)
+{
+    if ($platform !$= "windows")
+    {
+        %this.setText("N/A");
+        return;
+    }
+    if ($pref::Video::disableVerticalSync)
+    {
+        %str = "Off";
+    }
+    else
+    {
+        %str = "On";
+    }
+    %this.setText(%str);
+}
+
+function qualityBrightnessButton::onAction(%this)
+{
+    if ($platform $= "macos")
+    {
+        return;
+    }
+    $pref::OpenGL::gammaCorrection += 0.1;
+    if ($pref::OpenGL::gammaCorrection > 1)
+    {
+        $pref::OpenGL::gammaCorrection = 0;
+    }
+    %this.update();
+    videoSetGammaCorrection($pref::OpenGL::gammaCorrection);
+}
+
+function qualityBrightnessButton::update(%this)
+{
+    if ($platform $= "macos")
+    {
+        %this.setText("N/A");
+        return;
+    }
+    %this.setText($pref::OpenGL::gammaCorrection * 100 @ "%");
+}
+
+function qualityVisibleDistanceButton::onAction(%this)
+{
+    $pref::visibleDistanceMod += 0.125;
+    if ($pref::visibleDistanceMod > 1)
+    {
+        $pref::visibleDistanceMod = 0.5;
+    }
+    %this.update();
+}
+
+function qualityVisibleDistanceButton::update(%this)
+{
+    if ($pref::visibleDistanceMod == 0.5)
+    {
+        %this.setText("Closest");
+    }
+    else if ($pref::visibleDistanceMod == 0.625)
+    {
+        %this.setText("Close");
+    }
+    else if ($pref::visibleDistanceMod == 0.75)
+    {
+        %this.setText("Normal");
+    }
+    else if ($pref::visibleDistanceMod == 0.875)
+    {
+        %this.setText("Far");
+    }
+    else if ($pref::visibleDistanceMod == 1)
+    {
+        %this.setText("Farthest");
+    }
+    else
+    {
+        $pref::visibleDistanceMod = 1;
+        %this.setText("High");
+    }
+}
+
+function qualityTerrainDetailButton::onAction(%this)
+{
+    if ($pref::Terrain::screenError == 25)
+    {
+        $pref::Terrain::screenError = 18;
+        $pref::Terrain::texDetail = 2;
+    }
+    else if ($pref::Terrain::screenError == 18)
+    {
+        $pref::Terrain::screenError = 10;
+        $pref::Terrain::texDetail = 1;
+    }
+    else if ($pref::Terrain::screenError == 10)
+    {
+        $pref::Terrain::screenError = 5;
+        $pref::Terrain::texDetail = 1;
+    }
+    else if ($pref::Terrain::screenError == 5)
+    {
+        $pref::Terrain::screenError = 2;
+        $pref::Terrain::texDetail = 0;
+    }
+    else if ($pref::Terrain::screenError == 2)
+    {
+        $pref::Terrain::screenError = 25;
+        $pref::Terrain::texDetail = 0;
+    }
+    %this.update();
+}
+
+function qualityTerrainDetailButton::update(%this)
+{
+    if ($pref::Terrain::screenError == 25)
+    {
+        %this.setText("Lowest");
+    }
+    else if ($pref::Terrain::screenError == 18)
+    {
+        %this.setText("Low");
+    }
+    else if ($pref::Terrain::screenError == 10)
+    {
+        %this.setText("Medium");
+    }
+    else if ($pref::Terrain::screenError == 5)
+    {
+        %this.setText("High");
+    }
+    else if ($pref::Terrain::screenError == 2)
+    {
+        %this.setText("Highest");
+    }
+    else
+    {
+        $pref::Terrain::screenError = 2;
+        $pref::Terrain::texDetail = 0;
+        %this.setText("Highest");
+    }
+}
+
+function qualityShapeDetailButton::onAction(%this)
+{
+    if ($pref::TS::screenError == 16)
+    {
+        $pref::TS::screenError = 9;
+    }
+    else if ($pref::TS::screenError == 9)
+    {
+        $pref::TS::screenError = 2;
+    }
+    else if ($pref::TS::screenError == 2)
+    {
+        $pref::TS::screenError = 0;
+    }
+    else
+    {
+        $pref::TS::screenError = 16;
+    }
+    if ($pref::Interior::detailAdjust == 0.3)
+    {
+        $pref::Interior::detailAdjust = 0.65;
+    }
+    else if ($pref::Interior::detailAdjust == 0.65)
+    {
+        $pref::Interior::detailAdjust = 1;
+    }
+    else if ($pref::Interior::detailAdjust == 1)
+    {
+        $pref::Interior::detailAdjust = 0.3;
+    }
+    %this.update();
+}
+
+function qualityShapeDetailButton::update(%this)
+{
+    if ($pref::TS::screenError == 16)
+    {
+        %this.setText("Low");
+    }
+    else if ($pref::TS::screenError == 9)
+    {
+        %this.setText("Medium");
+    }
+    else if ($pref::TS::screenError == 2)
+    {
+        %this.setText("High");
+    }
+    else if ($pref::TS::screenError $= "0")
+    {
+        %this.setText("Off");
+    }
+    else
+    {
+        $pref::Interior::detailAdjust = 1;
+        $pref::TS::screenError = 2;
+        %this.setText("High");
+    }
+}
+
+function qualityCloudDetailButton::onAction(%this)
+{
+    if ($pref::CloudsOn == 0)
+    {
+        $pref::CloudsOn = 1;
+        $pref::NumCloudLayers = 1;
+    }
+    else if ($pref::NumCloudLayers == 1)
+    {
+        $pref::CloudsOn = 1;
+        $pref::NumCloudLayers = 3;
+    }
+    else if ($pref::NumCloudLayers == 3)
+    {
+        $pref::CloudsOn = 0;
+        $pref::NumCloudLayers = 1;
+    }
+    %this.update();
+}
+
+function qualityCloudDetailButton::update(%this)
+{
+    if ($pref::CloudsOn == 0)
+    {
+        %this.setText("Low");
+    }
+    else if ($pref::NumCloudLayers == 1)
+    {
+        %this.setText("Medium");
+    }
+    else if ($pref::NumCloudLayers == 3)
+    {
+        %this.setText("High");
+    }
+    else
+    {
+        $pref::CloudsOn = 1;
+        $pref::NumCloudLayers = 3;
+        %this.setText("High");
+    }
+}
+
+function qualityParticleDetailButton::onAction(%this)
+{
+    if ($pref::Particle::detailAdjust == 0.2)
+    {
+        $pref::Particle::detailAdjust = 0.6;
+    }
+    else if ($pref::Particle::detailAdjust == 0.6)
+    {
+        $pref::Particle::detailAdjust = 1;
+    }
+    else if ($pref::Particle::detailAdjust == 1)
+    {
+        $pref::Particle::detailAdjust = 0.2;
+    }
+    %this.update();
+}
+
+function qualityParticleDetailButton::update(%this)
+{
+    if ($pref::Particle::detailAdjust == 0.2)
+    {
+        %this.setText("Low");
+    }
+    else if ($pref::Particle::detailAdjust == 0.6)
+    {
+        %this.setText("Medium");
+    }
+    else if ($pref::Particle::detailAdjust == 1)
+    {
+        %this.setText("High");
+    }
+    else
+    {
+        $pref::Particle::detailAdjust = 1;
+        %this.setText("High");
+    }
+}

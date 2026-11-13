@@ -1,0 +1,9 @@
+[package]
+name = "orbz-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Orbz Rust port: Ogg Vorbis decoder, software mixer and output (waveOut on Windows, SDL2 elsewhere)"
+
+[dependencies]
+orbz-sdl = { path = "../orbz-sdl" }

@@ -1,0 +1,134 @@
+new GuiControl(playMenuDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(playMenuWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "250 425";
+        text = "Online Menu";
+        canMove = "1";
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "0 55";
+            hAlign = "center";
+            profile = "quickButtonProfile";
+            command = "playMenuDlg.onQuick();";
+            tip = "Quckly find a suitable match and join action.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "0 115";
+            hAlign = "center";
+            profile = "searchButtonProfile";
+            command = "playMenuDlg.onSearch();";
+            tip = "Search for a game to play by name.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "0 175";
+            hAlign = "center";
+            profile = "directButtonProfile";
+            command = "playMenuDlg.onDirect();";
+            tip = "Connect directly to a server using it's IP address.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "0 235";
+            hAlign = "center";
+            profile = "hostButtonProfile";
+            command = "playMenuDlg.onHost();";
+            tip = "Create a new game that others can join.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "0 295";
+            hAlign = "center";
+            profile = "ranksButtonProfile";
+            command = "playMenuDlg.onRanks();";
+            tip = "See who's hot and who's not!";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "playMenuDlg.onBack();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function playMenuDlg::show(%this)
+{
+    Canvas.pushDialog(%this);
+    %this.showControls();
+}
+
+function playMenuDlg::hide(%this)
+{
+    %this.hideControls();
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function playMenuDlg::showControls(%this)
+{
+    playMenuWindow.setAlpha(0);
+    playMenuWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function playMenuDlg::hideControls(%this)
+{
+    playMenuWindow.setAlpha(1);
+    playMenuWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function playMenuDlg::onQuick(%this)
+{
+    if (!isProductRegistered() && isFreePlayExpired())
+    {
+        %this.hide();
+        freePlayExpiredDlg.command = "playMenuDlg.schedule(150, show);";
+        freePlayExpiredDlg.schedule(150, show);
+    }
+    else
+    {
+        %this.hide();
+        quickPlayDlg.schedule(150, show);
+    }
+}
+
+function playMenuDlg::onSearch(%this)
+{
+    %this.hide();
+    searchDlg.schedule(150, show);
+}
+
+function playMenuDlg::onDirect(%this)
+{
+    %this.hide();
+    directConnectDlg.schedule(150, show);
+}
+
+function playMenuDlg::onHost(%this)
+{
+    %this.hide();
+    hostDlg.schedule(150, show);
+}
+
+function playMenuDlg::onRanks(%this)
+{
+    %this.hide();
+    rankDlg.schedule(150, show);
+}
+
+function playMenuDlg::onBack(%this)
+{
+    %this.hide();
+    mainMenuDlg.schedule(150, show);
+}

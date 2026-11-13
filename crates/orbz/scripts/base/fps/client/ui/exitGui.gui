@@ -1,0 +1,48 @@
+new GuiControl(exitGui)
+{
+    profile = "GuiContentProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiBitmapCtrl(exitBackground)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./orbz/demoExit.jpg";
+        hAlign = "width";
+        vAlign = "height";
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "60";
+            profile = "buyNowButtonProfile";
+            command = "purchaseProduct();";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "5";
+            profile = "exitGameButtonProfile";
+            command = "exitGui.fadeQuit();";
+        };
+    };
+};
+
+function exitGui::show(%this)
+{
+    Canvas.setContent(%this);
+    exitBackground.setAlpha(0);
+    exitBackground.animateAlpha(1, 0, $pref::Interface::fadeTime);
+}
+
+function exitGui::hide(%this)
+{
+    exitBackground.setAlpha(1);
+    exitBackground.animateAlpha(0, 0, $pref::Interface::fadeTime);
+}
+
+function exitGui::fadeQuit(%this)
+{
+    %this.hide();
+    schedule(300, 0, quit);
+}

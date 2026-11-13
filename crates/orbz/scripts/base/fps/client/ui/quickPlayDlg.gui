@@ -1,0 +1,140 @@
+new GuiControl(quickPlayDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(quickPlayWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "360 200";
+        text = "Quick Play";
+        canMove = "1";
+        new GuiTextCtrl(quickPlayText)
+        {
+            profile = "orbzCenteredTextProfile";
+            position = "0 70";
+            hAlign = "width";
+            extent = "0 30";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl(quickPlayButton)
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "quickPlayDlg.onButton();";
+            text = "Cancel";
+            accelerator = "escape";
+        };
+    };
+};
+
+function quickPlayDlg::show(%this)
+{
+    quickPlayText.setText("Searching...");
+    Canvas.pushDialog(%this);
+    quickPlayWindow.setAlpha(0);
+    quickPlayWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    schedule(250, 0, masterServer_query, "quickPlayDlg.onResponse();", 0, 130, "Any", "Any");
+}
+
+function quickPlayDlg::hide(%this)
+{
+    quickPlayWindow.setAlpha(1);
+    quickPlayWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+    $masterServer_count = 0;
+}
+
+function quickPlayDlg::onButton(%this)
+{
+    masterServer_cancelQuery();
+    %this.hide();
+    playMenuDlg.schedule(150, show);
+}
+
+function quickPlayDlg::findBestServer(%this, %gameType, %skipEmpty)
+{
+    %count = $masterServer_count;
+    %lobbyPing = 100000;
+    %inProgressPing = 100000;
+    %this.lobbyIndex = -1;
+    %this.inProgressIndex = -1;
+    for (%i = 0; %i < %count; %i++)
+    {
+        if (%gameType $= $masterServer_gameType[%i] && $masterServer_playerCount[%i] < $masterServer_maxPlayers[%i] && (!%skipEmpty || %skipEmpty && $masterServer_playerCount[%i] > 0))
+        {
+            if ($masterServer_status[%i] $= "Lobby" && %lobbyPing > $masterServer_ping[%i])
+            {
+                %this.lobbyIndex = %i;
+                %lobbyPing = $masterServer_ping[%i];
+            }
+            if ($masterServer_status[%i] $= "In Progress" && %inProgressPing > $masterServer_ping[%i])
+            {
+                %this.inProgressIndex = %i;
+                %inProgressPing = $masterServer_ping[%i];
+            }
+        }
+    }
+}
+
+function quickPlayDlg::onResponse(%this)
+{
+    %this.findBestServer("Orbz", 1);
+    if (%this.lobbyIndex == -1 && %this.inProgressIndex == -1)
+    {
+        %this.findBestServer("OrbzDemo", 1);
+    }
+    if (%this.lobbyIndex == -1 && %this.inProgressIndex == -1)
+    {
+        %this.findBestServer("Orbz", 0);
+    }
+    if (%this.lobbyIndex == -1 && %this.inProgressIndex == -1)
+    {
+        %this.findBestServer("OrbzDemo", 0);
+    }
+    %index = %this.lobbyIndex;
+    if (%index == -1)
+    {
+        %index = %this.inProgressIndex;
+    }
+    if (%index == -1)
+    {
+        %this.hide();
+        %this.schedule(150, askHostQuestion);
+    }
+    else
+    {
+        quickPlayText.setText("Joining '" @ $masterServer_name[%index] @ "'...");
+        %this.schedule(1000, joinServer, %index);
+    }
+}
+
+function quickPlayDlg::askHostQuestion(%this)
+{
+    questionWindow.setText("Quick Play");
+    questionDlg.setMessage("There are no open games to join.\nWould you like to host a game\n for others to join?");
+    questionDlg.noCommand = "playMenuDlg.schedule(150, show);";
+    questionDlg.yesCommand = "quickPlayDlg.startServer();";
+    questionDlg.schedule(150, show);
+}
+
+function quickPlayDlg::startServer(%this)
+{
+    %this.hide();
+    mainMenuGui.startingDlg = playMenuDlg;
+    %this.hide();
+    loadingGui.backCommand = backToMainMenu;
+    schedule($pref::Interface::fadeTime, 0, loadLobby);
+}
+
+function quickPlayDlg::joinServer(%this, %index)
+{
+    %this.hide();
+    mainMenuGui.startingDlg = playMenuDlg;
+    loadingGui.backCommand = backToMainMenu;
+    schedule($pref::Interface::fadeTime, 0, connectToLobby, $masterServer_address[%index], "", $masterServer_status[%index]);
+}

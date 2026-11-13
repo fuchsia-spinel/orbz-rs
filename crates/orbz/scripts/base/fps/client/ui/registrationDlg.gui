@@ -1,0 +1,300 @@
+new GuiControl(registrationDlg)
+{
+    profile = "orbzContentProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiBitmapCtrl(registrationBackground)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./orbz/background.jpg";
+        hAlign = "width";
+        vAlign = "height";
+        alpha = "0";
+        new GuiBitmapCtrl()
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/logo.png";
+            hAlign = "center";
+            position = "0 0";
+            extent = "374 150";
+        };
+        new GuiBitmapCtrl()
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/21-6.png";
+            hAlign = "center";
+            vAlign = "bottom";
+            position = "0 0";
+            extent = "300 150";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerTextProfile";
+            hAlign = "right";
+            hAlignPadding = "5";
+            vAlign = "bottom";
+            text = "v" @ getVersionString();
+        };
+        new GuiWindowCtrl(registrationWindow)
+        {
+            profile = "orbzButtonWindowProfile";
+            hAlign = "center";
+            vAlign = "center";
+            extent = "450 395";
+            text = "Registration";
+            canMove = "1";
+            new GuiTextCtrl()
+            {
+                profile = "orbzCenteredTextProfile";
+                position = "0 50";
+                hAlign = "width";
+                extent = "0 30";
+                text = "Thank you for purchasing Orbz!";
+            };
+            new GuiMLTextCtrl(registrationEnterRegText)
+            {
+                profile = "orbzSmallerTextProfile";
+                hAlign = "width";
+                position = "30 95";
+                hAlignPadding = "30";
+                lineSpacing = "2";
+                allowColorChars = "0";
+                maxChars = "-1";
+                lineCount = "0";
+            };
+            new GuiWindowCtrl()
+            {
+                profile = "orbzControlProfile";
+                position = "30 145";
+                hAlign = "center";
+                extent = "300 32";
+                new GuiTextEditCtrl(registrationKeyEdit)
+                {
+                    profile = "orbzTextEditProfile";
+                    position = "7 0";
+                    hAlign = "width";
+                    vAlign = "height";
+                    variable = "";
+                };
+            };
+            new GuiMLTextCtrl(registrationInternetConnectionText)
+            {
+                profile = "orbzSmallerTextProfile";
+                hAlign = "width";
+                position = "30 200";
+                hAlignPadding = "30";
+                lineSpacing = "2";
+                allowColorChars = "0";
+                maxChars = "-1";
+                lineCount = "0";
+            };
+            new GuiAnimatedButtonCtrl()
+            {
+                position = "30 0";
+                vAlign = "bottom";
+                vAlignPadding = "9";
+                profile = "windowButtonProfile";
+                command = "registrationDlg.onCancel();";
+                text = "Cancel";
+                accelerator = "escape";
+            };
+            new GuiAnimatedButtonCtrl()
+            {
+                hAlign = "right";
+                hAlignPadding = "30";
+                vAlign = "bottom";
+                vAlignPadding = "9";
+                profile = "windowButtonProfile";
+                command = "registrationDlg.onAccept();";
+                text = "Accept";
+                accelerator = "return";
+            };
+        };
+        new GuiWindowCtrl(registeringWindow)
+        {
+            profile = "orbzButtonWindowProfile";
+            hAlign = "center";
+            vAlign = "center";
+            extent = "350 202";
+            text = "Registration";
+            canMove = "1";
+            visible = "0";
+            new GuiTextCtrl(registeringText)
+            {
+                profile = "orbzCenteredTextProfile";
+                position = "0 60";
+                hAlign = "width";
+                extent = "0 30";
+                text = "";
+            };
+            new GuiTextCtrl(registeringText2)
+            {
+                profile = "orbzSmallerCenteredTextProfile";
+                position = "0 85";
+                hAlign = "width";
+                extent = "0 30";
+                text = "";
+            };
+            new GuiAnimatedButtonCtrl(registeringButton)
+            {
+                position = "30 0";
+                hAlign = "center";
+                vAlign = "bottom";
+                vAlignPadding = "9";
+                profile = "windowButtonProfile";
+                command = "registeringWindow.onCancel();";
+                text = "Cancel";
+                accelerator = "escape";
+            };
+        };
+    };
+};
+
+function registrationDlg::show(%this)
+{
+    ignitionOpen();
+    %machineGUID = ignitionGetMachineGUID();
+    ignitionClose();
+    registrationEnterRegText.setText("<just:center>Please enter the registration code from your purchase order confirmation email:");
+    registrationInternetConnectionText.setText("<just:center>If you do not have an internet connection, visit\n<linkcolor:EAF021><a:www.garagegames.com/ignition>http://www.garagegames.com/ignition</a>\nfrom a machine that is online and follow the instructions for off-line registration.\n\nOff-Line Registration ID:  " @ %machineGUID);
+    registeringText.setText("");
+    registeringButton.setText("Cancel");
+    Canvas.pushDialog(%this);
+    registrationBackground.setAlpha(0);
+    registrationBackground.animateAlpha(1, 0, $pref::Interface::fadeTime);
+}
+
+function registrationDlg::hide(%this)
+{
+    registrationBackground.animateAlpha(0, 0, $pref::Interface::fadeTime);
+    Canvas.schedule($pref::Interface::fadeTime + 100, popDialog, %this);
+}
+
+function registrationDlg::onAccept(%this)
+{
+    %key = registrationKeyEdit.getValue();
+    if (%key $= "")
+    {
+        return;
+    }
+    registeringText.setText("Validating Product Key");
+    registeringText2.setText("Please wait...");
+    registeringButton.setText("Cancel");
+    registrationWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    registrationWindow.schedule($pref::Interface::dialogFadeTime + 50, setVisible, 0);
+    registeringWindow.setVisible(1);
+    registeringWindow.setAlpha(0);
+    registeringWindow.schedule($pref::Interface::dialogFadeTime, animateAlpha, 1, 0, $pref::Interface::dialogFadeTime);
+    %this.schedule($pref::Interface::dialogFadeTime * 2, startIgnition, %key);
+}
+
+function registrationDlg::onCancel(%this)
+{
+    %this.hide();
+    schedule($pref::Interface::fadeTime * 2, 0, quit);
+}
+
+function registrationDlg::startIgnition(%this, %key)
+{
+    ignitionOpen();
+    ignitionRegisterProduct(%key);
+    %this.checkSchedule = %this.schedule(1000, checkIgnition);
+}
+
+function registrationDlg::checkIgnition(%this)
+{
+    %status = ignitionGetRegistrationStatus();
+    if (%status == 9)
+    {
+        %this.schedule(100, checkIgnition);
+        return;
+    }
+    registeringButton.setText("Ok");
+    %this.registered = 0;
+    if (%status == 1)
+    {
+        registeringText.setText("Operation Successful");
+        registeringText2.setText("Please contact technical support.");
+    }
+    else if (%status == 2)
+    {
+        registeringText.setText("Ignition Not Open");
+        registeringText2.setText("Please contact technical support.");
+    }
+    else if (%status == 3)
+    {
+        registeringText.setText("Illegal Arguments");
+        registeringText2.setText("Please contact technical support.");
+    }
+    else if (%status == 4)
+    {
+        registeringText.setText("Registration Complete");
+        registeringText2.setText("Enjoy the game " @ ignitionGetUserName() @ "!");
+        %this.registered = 1;
+    }
+    else if (%status == 5)
+    {
+        registeringText.setText("Authentication Failed");
+        registeringText2.setText("Please contact technical support.");
+    }
+    else if (%status == 6)
+    {
+        registeringText.setText("Expired Product Key");
+        registeringText2.setText("Please contact technical support for a new key.");
+    }
+    else if (%status == 7)
+    {
+        registeringText.setText("Product Key Mismatch");
+        registeringText2.setText("Please contact technical support for a new key.");
+    }
+    else if (%status == 8)
+    {
+        registeringText.setText("Date Out Of Range");
+        registeringText2.setText("Please contact technical support.");
+    }
+    else if (%status == 10)
+    {
+        registeringText.setText("Invalid Product Key");
+        registeringText2.setText("Please re-enter your key and try again.");
+    }
+    else if (%status == 11)
+    {
+        registeringText.setText("Product Key Disabled");
+        registeringText2.setText("Please contact technical support for a new key.");
+    }
+    else if (%status == 12)
+    {
+        registeringText.setText("Unable To Find Server");
+        registeringText2.setText("Check internet connection and try again.");
+    }
+    else if (%status == 13)
+    {
+        registeringText.setText("Internal Server Error");
+        registeringText2.setText("Please contact technical support.");
+    }
+    else if (%status == 14)
+    {
+        registeringText.setText("User Cancelled Operation");
+        registeringText2.setText("Please contact technical support.");
+    }
+}
+
+function registeringWindow::onCancel(%this)
+{
+    Cancel(registrationDlg.checkSchedule);
+    %this.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    %this.schedule($pref::Interface::dialogFadeTime + 50, setVisible, 0);
+    if (registrationDlg.registered)
+    {
+        loadingGui.fadeIn = 0;
+        schedule($pref::Interface::fadeTime, 0, initMainMenu);
+    }
+    else
+    {
+        ignitionCancelRegistration();
+        registrationWindow.setVisible(1);
+        registrationWindow.setAlpha(0);
+        registrationWindow.schedule($pref::Interface::dialogFadeTime, animateAlpha, 1, 0, $pref::Interface::dialogFadeTime);
+    }
+    ignitionClose();
+}

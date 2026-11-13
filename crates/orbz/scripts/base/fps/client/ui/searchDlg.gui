@@ -1,0 +1,593 @@
+new GuiControl(searchDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(searchWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "700 480";
+        text = "Search";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "38 55";
+            text = "Games";
+        };
+        new GuiTextCtrl(searchPlayersText)
+        {
+            profile = "orbzTextProfile";
+            position = "509 55";
+            text = "Players";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "509 55";
+            vAlign = "bottom";
+            vAlignPadding = "186";
+            text = "Details";
+        };
+        new GuiTextCtrl(searchFilterText)
+        {
+            profile = "orbzSmallerTextProfile";
+            position = "365 60";
+            text = "(filter applied)";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 80";
+            extent = "450 0";
+            vAlign = "height";
+            vAlignPadding = "90";
+            new GuiScrollCtrl(searchHostScroll)
+            {
+                profile = "orbzScrollProfile";
+                position = "5 5";
+                hAlign = "width";
+                hAlignPadding = "5";
+                vAlign = "height";
+                vAlignPadding = "5";
+                willFirstRespond = "1";
+                hScrollBar = "alwaysOff";
+                vScrollBar = "alwaysOn";
+                constantThumbHeight = "0";
+                defaultLineHeight = "15";
+                childMargin = "0 0";
+                new GuiTextListCtrl(searchHostList)
+                {
+                    profile = "orbzTextArrayProfile";
+                    position = "0 0";
+                    enumerate = "0";
+                    resizeCell = "1";
+                    columns = "0 20 260 304";
+                    fitParentWidth = "1";
+                    clipColumnText = "1";
+                    noDuplicates = "false";
+                    altCommand = "searchDlg.onJoin();";
+                };
+            };
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 80";
+            hAlign = "right";
+            hAlignPadding = "30";
+            extent = "170 0";
+            vAlign = "height";
+            vAlignPadding = "220";
+            new GuiScrollCtrl()
+            {
+                profile = "orbzScrollProfile";
+                position = "5 5";
+                hAlign = "width";
+                hAlignPadding = "5";
+                vAlign = "height";
+                vAlignPadding = "5";
+                willFirstRespond = "1";
+                hScrollBar = "alwaysOff";
+                vScrollBar = "alwaysOn";
+                constantThumbHeight = "0";
+                defaultLineHeight = "15";
+                childMargin = "0 0";
+                new GuiTextListCtrl(searchPlayerList)
+                {
+                    profile = "orbzSmallerTextArrayProfile";
+                    position = "0 0";
+                    columns = "0 100";
+                    columnAligns = "0 2";
+                    clipColumnText = "1";
+                    noDuplicates = "false";
+                };
+            };
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 80";
+            hAlign = "right";
+            hAlignPadding = "30";
+            extent = "170 96";
+            vAlign = "bottom";
+            vAlignPadding = "90";
+            new GuiTextCtrl(searchPingText)
+            {
+                profile = "orbzSmallerTextProfile";
+                position = "10 5";
+                text = "";
+            };
+            new GuiTextCtrl(searchVersionText)
+            {
+                profile = "orbzSmallerTextProfile";
+                position = "10 25";
+                text = "";
+            };
+            new GuiTextCtrl(searchCPUText)
+            {
+                profile = "orbzSmallerTextProfile";
+                position = "10 45";
+                text = "";
+            };
+            new GuiTextCtrl(searchPlatformText)
+            {
+                profile = "orbzSmallerTextProfile";
+                position = "10 65";
+                text = "";
+            };
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "searchDlg.onBack();";
+            text = "Close";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "searchDlg.onJoin();";
+            text = "Join";
+            accelerator = "return";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            hAlignPadding = "-80";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "searchDlg.onFilter();";
+            text = "Filter";
+            accelerator = "f";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            hAlignPadding = "80";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "searchDlg.query();";
+            text = "Refresh";
+            accelerator = "r";
+        };
+    };
+};
+
+function searchDlg::show(%this)
+{
+    Canvas.pushDialog(%this);
+    %this.showControls();
+    searchHostList.clear();
+    searchHostList.clearImages();
+    searchPlayerList.clear();
+    searchPlatformText.setText("");
+    searchCPUText.setText("");
+    searchVersionText.setText("");
+    searchPingText.setText("");
+    %this.schedule(100, query);
+    %filter = ($pref::Filter::status $= "Any" || $pref::Filter::status $= "") && ($pref::Filter::ping $= "Any" || $pref::Filter::ping $= "") && ($pref::Filter::password $= "Any" || $pref::Filter::password $= "") && ($pref::Filter::version $= "Any" || $pref::Filter::version $= "") && ($pref::Filter::network $= "Any" || $pref::Filter::network $= "");
+    searchFilterText.setVisible(!%filter);
+}
+
+function searchDlg::hide(%this)
+{
+    %this.hideControls();
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function searchDlg::showControls(%this)
+{
+    searchWindow.setAlpha(0);
+    searchWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function searchDlg::hideControls(%this)
+{
+    searchWindow.setAlpha(1);
+    searchWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function searchDlg::onJoin(%this)
+{
+    if (!isProductRegistered() && isFreePlayExpired())
+    {
+        %this.hide();
+        freePlayExpiredDlg.command = "searchDlg.schedule(150, show);";
+        freePlayExpiredDlg.schedule(150, show);
+        return;
+    }
+    %index = searchHostList.getSelectedId();
+    if (%index == -1)
+    {
+        return;
+    }
+    %this.cancelQuery();
+    %this.hide();
+    if (!masterServer_isCompatibleVersion($masterServer_version[%index]))
+    {
+        alertWindow.setText("Wrong Version");
+        if ($masterServer_version[%index] < getVersionNumber())
+        {
+            alertDlg.setMessage("This server is running an older\nversion of Orbz.\n\nUse the search filter to hide\ngames of a different version.");
+        }
+        else
+        {
+            alertDlg.setMessage("This server is running a newer\nversion of Orbz.\n\nUse the search filter to hide\ngames of a different version.");
+        }
+        alertDlg.command = "searchDlg.schedule(150, show);";
+        alertDlg.schedule(150, show);
+    }
+    else if ($masterServer_playerCount[%index] == $masterServer_maxPlayers[%index])
+    {
+        alertWindow.setText("Full Game");
+        alertDlg.setMessage("This game is full.  Please choose\nanother game to play in.");
+        alertDlg.command = "searchDlg.schedule(150, show);";
+        alertDlg.schedule(150, show);
+    }
+    else if ($masterServer_password[%index])
+    {
+        serverPasswordDlg.address = $masterServer_address[%index];
+        serverPasswordDlg.status = $masterServer_status[%index];
+        serverPasswordDlg.schedule(150, show);
+    }
+    else
+    {
+        mainMenuGui.startingDlg = %this;
+        %this.hide();
+        schedule(250, 0, connectToLobby, $masterServer_address[%index], "", $masterServer_status[%index]);
+    }
+}
+
+function searchDlg::onBack(%this)
+{
+    %this.cancelQuery();
+    %this.hide();
+    playMenuDlg.schedule(150, show);
+}
+
+function searchDlg::onFilter(%this)
+{
+    %this.cancelQuery();
+    %this.hide();
+    filterDlg.schedule(150, show);
+}
+
+function searchDlg::query(%this)
+{
+    %this.cancelQuery();
+    %index = searchHostList.getSelectedId();
+    if (%index == -1)
+    {
+        searchHostList.oldAddress = "";
+    }
+    else
+    {
+        searchHostList.oldAddress = $masterServer_address[%index];
+    }
+    searchPlayerList.clear();
+    searchHostList.clear();
+    searchHostList.clearImages();
+    searchHostList.onSelect();
+    searchHostList.clipColumnText = 0;
+    searchHostList.addRow(0, "Searching...");
+    %maxPing = 0;
+    if ($pref::Filter::ping $= "2+ Stars")
+    {
+        %maxPing = 750;
+    }
+    if ($pref::Filter::ping $= "3+ Stars")
+    {
+        %maxPing = 500;
+    }
+    if ($pref::Filter::ping $= "4 Stars")
+    {
+        %maxPing = 250;
+    }
+    %filterFlags = 0;
+    if ($pref::Filter::password $= "No")
+    {
+        %filterFlags += 2;
+    }
+    %status = $pref::Filter::status;
+    if (%status $= "")
+    {
+        %status = "Any";
+    }
+    masterServer_query("searchDlg.onResponse();", %maxPing, %filterFlags, %status, $pref::Filter::network, $pref::Filter::version);
+}
+
+function searchDlg::cancelQuery(%this)
+{
+    masterServer_cancelQuery();
+    cancel(searchDlg.querySchedule);
+}
+
+function searchDlg::onResponse(%this)
+{
+    searchHostList.update();
+    if ($masterServer_count == 0 && !$masterServer_lastError)
+    {
+        %this.querySchedule = %this.schedule(10000, query);
+    }
+}
+
+function searchHostList::update(%this)
+{
+    %this.clear();
+    %this.clearImages();
+    %this.clipColumnText = 1;
+    for (%i = 0; %i < $masterServer_count; %i++)
+    {
+        %version = 1;
+        if (!masterServer_isCompatibleVersion($masterServer_version[%i]))
+        {
+            %version = 2;
+        }
+        %lobby = 1;
+        if ($masterServer_status[%i] $= "In Progress" && !masterServer_isCompatibleVersion($masterServer_version[%i]))
+        {
+            %lobby = 2;
+        }
+        %ping = $masterServer_ping;
+        %n = strlen(%ping);
+        for (%j = 0; %j < 6 - %n; %j++)
+        {
+            %ping = 0 @ %ping;
+        }
+        %sort = %version @ %lobby @ %ping @ $masterServer_name[%i];
+        %playerCounts = $masterServer_playerCount[%i] @ "/" @ $masterServer_maxPlayers[%i];
+        if ($pref::Game::parentalFilter)
+        {
+            %serverName = "Orbz Game #" @ %i + 1;
+        }
+        else
+        {
+            %serverName = $masterServer_name[%i];
+        }
+        %this.addRow(%i, " " TAB %serverName TAB " " TAB %playerCounts TAB %sort);
+    }
+    %this.sort(4);
+    %this.updateImages();
+    if (%this.rowCount() == 0)
+    {
+        %this.clipColumnText = 0;
+        %this.addRow(-1, "No games found.");
+    }
+    %index = -1;
+    for (%i = 0; %i < $masterServer_count; %i++)
+    {
+        if (%this.oldAddress $= $masterServer_address[%i])
+        {
+            %index = %i;
+        }
+    }
+    if (%index == -1)
+    {
+        %row = 0;
+    }
+    else
+    {
+        %row = %this.getRowNumById(%index);
+    }
+    %this.setSelectedRow(%row);
+    %this.scrollVisible(%row);
+}
+
+function searchHostList::updateImages(%this)
+{
+    %count = %this.rowCount();
+    for (%i = 0; %i < %this.rowCount(); %i++)
+    {
+        %index = %this.getRowId(%i);
+        %y = %i * 24;
+        if ($masterServer_ping[%index] <= 250)
+        {
+            %ping = 4;
+        }
+        else if ($masterServer_ping[%index] <= 500)
+        {
+            %ping = 3;
+        }
+        else if ($masterServer_ping[%index] <= 750)
+        {
+            %ping = 2;
+        }
+        else
+        {
+            %ping = 1;
+        }
+        %pingBitmap =         new GuiBitmapCtrl()
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "fps/client/ui/orbz/icons/ping" @ %ping @ ".png";
+            hAlign = "right";
+            hAlignPadding = "2";
+            extent = "48 22";
+            position = "0 " @ %y + 2;
+            command = "searchHostList.setSelectedRow(" @ %i @ ");";
+        };;
+        %this.add(%pingBitmap);
+        if (!masterServer_isCompatibleVersion($masterServer_version[%index]))
+        {
+            %bitmap = "badVersion.png";
+        }
+        else if ($masterServer_status[%index] $= "In Progress")
+        {
+            %bitmap = "inProgress.png";
+        }
+        else
+        {
+            %bitmap = "lobby.png";
+        }
+        %statusBitmap =         new GuiBitmapCtrl()
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "fps/client/ui/orbz/icons/" @ %bitmap;
+            extent = "12 12";
+            position = "5 " @ %y + 6;
+            command = "searchHostList.setSelectedRow(" @ %i @ ");";
+        };;
+        %this.add(%statusBitmap);
+        %left = 284;
+        if ($masterServer_gameType[%index] $= "OrbzDemo")
+        {
+            %left = 248;
+        }
+        if ($masterServer_password[%index])
+        {
+            %passwordBitmap =             new GuiBitmapCtrl()
+            {
+                profile = "GuiDefaultProfile";
+                bitmap = "fps/client/ui/orbz/icons/password.png";
+                extent = "12 12";
+                position = %left @ " " @ %y + 6;
+                command = "searchHostList.setSelectedRow(" @ %i @ ");";
+            };;
+            %this.add(%passwordBitmap);
+        }
+        if ($masterServer_gameType[%index] $= "OrbzDemo")
+        {
+            %passwordBitmap =             new GuiBitmapCtrl()
+            {
+                profile = "GuiDefaultProfile";
+                bitmap = "fps/client/ui/orbz/icons/demo.png";
+                extent = "30 12";
+                position = "266 " @ %y + 6;
+                command = "searchHostList.setSelectedRow(" @ %i @ ");";
+            };;
+            %this.add(%passwordBitmap);
+        }
+    }
+    %x = getWord(%this.getPosition(), 0);
+    %y = getWord(%this.getPosition(), 1);
+    %w = getWord(%this.getExtent(), 0);
+    %h = getWord(%this.getExtent(), 1);
+    %this.resize(%x, %y, %w, %h);
+}
+
+function searchHostList::clearImages(%this)
+{
+    %count = %this.getCount();
+    %j = 0;
+    for (%i = 0; %i < %count; %i++)
+    {
+        %ctrl = %this.getObject(%j);
+        if (%ctrl.bitmap !$= "")
+        {
+            %this.remove(%ctrl);
+            %ctrl.delete();
+        }
+        else
+        {
+            %j++;
+        }
+    }
+}
+
+function searchHostList::onSelect(%this, %index, %unused)
+{
+    searchPlayerList.clear();
+    searchPlatformText.setText("");
+    searchCPUText.setText("");
+    searchVersionText.setText("");
+    searchPingText.setText("");
+    if (%index $= "" || %index == -1)
+    {
+        return;
+    }
+    %playerString = $masterServer_players[%index];
+    %cont = 1;
+    %field = 0;
+    while (%cont)
+    {
+        %player = getField(%playerString, %field);
+        %rank = getField(%playerString, %field + 1);
+        if (%player $= "")
+        {
+            %cont = 0;
+        }
+        else
+        {
+            if ($pref::Game::parentalFilter)
+            {
+                %player = "Player " @ searchPlayerList.rowCount() + 1;
+            }
+            %field += 2;
+            searchPlayerList.addRow(0, %player TAB %rank);
+        }
+    }
+    searchPlatformText.setText("Platform: " @ $masterServer_platform[%index]);
+    %mhz = $masterServer_cpu[%index];
+    if (%mhz >= 1000)
+    {
+        %ghz = strreplace(%mhz / 1000, ".", " ");
+        %decimal = getSubStr(getWord(%ghz, 1), 0, 1);
+        %cpuText = getWord(%ghz, 0) @ "." @ %decimal + 1 @ "ghz";
+    }
+    else
+    {
+        %cpuText = %mhz @ "mhz";
+    }
+    searchCPUText.setText("CPU: " @ %cpuText);
+    %version = $masterServer_version[%index] / 100;
+    if (%version < 0)
+    {
+        %version = "0." @ %version;
+    }
+    if (strstr(%version, ".") == -1)
+    {
+        %version = %version @ ".0";
+    }
+    if (strlen(%version) < 4)
+    {
+        %version = %version @ 0;
+    }
+    searchVersionText.setText("Version: " @ %version);
+    searchPingText.setText("Ping: " @ $masterServer_ping[%index]);
+}
+
+function searchHostList::onStatus(%this, %row, %player)
+{
+    %this.setSelectedRow(%row);
+    if ($playerIsHost[%player])
+    {
+        return;
+    }
+    if ($playerIsLocal[%player])
+    {
+        commandToServer('togglePlayerReadyStatus');
+    }
+}

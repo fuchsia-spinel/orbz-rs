@@ -1,0 +1,69 @@
+new GuiControl(maxChallengesDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(maxChallengesWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "360 150";
+        minExtent = "360 150";
+        text = "Why Buy?";
+        canMove = "1";
+        new GuiMLTextCtrl(maxChallengesText)
+        {
+            profile = "orbzTextProfile";
+            hAlign = "width";
+            hAlignPadding = "30";
+            position = "30 60";
+            lineSpacing = "2";
+            allowColorChars = "0";
+            maxChars = "-1";
+            lineCount = "0";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "maxChallengesDlg.onOK();";
+            text = "Ok";
+            accelerator = "escape";
+        };
+    };
+};
+
+function maxChallengesDlg::show(%this)
+{
+    %this.setMessage("Only the first 10 challenges may\nbe played in the unregistered\nversion of Orbz.\n\nPlease consider purchasing the\ngame to play every challenge\nand unlock all the custom orbs.");
+    Canvas.pushDialog(%this);
+    %x = getWord(maxChallengesWindow.getPosition(), 0);
+    %w = getWord(maxChallengesWindow.getExtent(), 0);
+    %h = getWord(maxChallengesWindow.minExtent, 1) + (maxChallengesText.lineCount * 22);
+    %y = (getWord($pref::Video::resolution, 1) - %h) / 2;
+    maxChallengesWindow.resize(%x, %y, %w, %h);
+    maxChallengesWindow.setAlpha(0);
+    maxChallengesWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function maxChallengesDlg::hide(%this)
+{
+    maxChallengesWindow.setAlpha(1);
+    maxChallengesWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function maxChallengesDlg::onOK(%this)
+{
+    %this.hide();
+    eval(%this.command);
+}
+
+function maxChallengesDlg::setMessage(%this, %msg)
+{
+    maxChallengesText.lineCount = getRecordCount(%msg);
+    maxChallengesText.setText("<just:center>" @ %msg);
+}

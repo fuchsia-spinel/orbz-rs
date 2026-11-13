@@ -1,0 +1,352 @@
+new GuiControl(gameDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(gameWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "420 425";
+        text = "Game Options";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 62";
+            text = "Auto Login";
+        };
+        new GuiAnimatedButtonCtrl(gameAutoLoginButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 60";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Automatically log in to Orbz when playing.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "Crosshair Color";
+        };
+        new GuiAnimatedButtonCtrl(gameCrosshairButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 100";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Change the color of the crosshair.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 142";
+            text = "Game Tips";
+        };
+        new GuiAnimatedButtonCtrl(gameGameTipsButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 140";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Game tips will appear during game play.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 182";
+            text = "Out Of Bounds";
+        };
+        new GuiAnimatedButtonCtrl(gameOutOfBoundsButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 180";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Return orb to starting pads when out of bounsd.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 222";
+            text = "Parental Filter";
+        };
+        new GuiAnimatedButtonCtrl(gameParentalFilterButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 220";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Filter player-defined text in Online play.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 262";
+            text = "Save Password";
+        };
+        new GuiAnimatedButtonCtrl(gameSavePasswordButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 260";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Save login password between sessions.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 302";
+            text = "Tool Tips";
+        };
+        new GuiAnimatedButtonCtrl(gameToolTipsButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 300";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Display these tool tips.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "gameDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function gameDlg::show(%this)
+{
+    gameAutoLoginButton.update();
+    gameGameTipsButton.update();
+    gameSavePasswordButton.update();
+    gameToolTipsButton.update();
+    gameParentalFilterButton.update();
+    gameCrosshairButton.update();
+    gameOutOfBoundsButton.update();
+    Canvas.pushDialog(%this);
+    gameWindow.setAlpha(0);
+    gameWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function gameDlg::hide(%this)
+{
+    controlsWindow.setAlpha(1);
+    controlsWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function gameDlg::onClose(%this)
+{
+    %this.hide();
+    optionsDlg.schedule(150, show);
+}
+
+function gameAutoLoginButton::onAction(%this)
+{
+    $pref::Game::autoLogin = !$pref::Game::autoLogin;
+    %this.update();
+}
+
+function gameAutoLoginButton::update(%this)
+{
+    if ($pref::Game::autoLogin == 1)
+    {
+        %this.setText("Yes");
+    }
+    else if ($pref::Game::autoLogin == 0)
+    {
+        %this.setText("No");
+    }
+    else
+    {
+        $pref::Game::autoLogin = 1;
+        %this.setText("Yes");
+    }
+}
+
+function gameCrosshairButton::onAction(%this)
+{
+    crossHairHud.next();
+    %this.update();
+}
+
+function gameCrosshairButton::update(%this)
+{
+    if ($pref::Interface::crosshair == 0)
+    {
+        %this.setText("Yellow");
+    }
+    else if ($pref::Interface::crosshair == 1)
+    {
+        %this.setText("Green");
+    }
+    else if ($pref::Interface::crosshair == 2)
+    {
+        %this.setText("White");
+    }
+    else if ($pref::Interface::crosshair == 3)
+    {
+        %this.setText("Cyan");
+    }
+    else if ($pref::Interface::crosshair == 4)
+    {
+        %this.setText("Purple");
+    }
+    else if ($pref::Interface::crosshair == 5)
+    {
+        %this.setText("Rainbow");
+    }
+    else
+    {
+        $pref::Interface::crosshair = 0;
+        %this.setText("Yellow");
+    }
+}
+
+function gameGameTipsButton::onAction(%this)
+{
+    $pref::Game::gameTips = !$pref::Game::gameTips;
+    %this.update();
+}
+
+function gameGameTipsButton::update(%this)
+{
+    if ($pref::Game::gameTips == 1)
+    {
+        %this.setText("On");
+    }
+    else if ($pref::Game::gameTips == 0)
+    {
+        %this.setText("Off");
+    }
+    else
+    {
+        $pref::Game::gameTips = 1;
+        %this.setText("On");
+    }
+}
+
+function gameSavePasswordButton::onAction(%this)
+{
+    $pref::Game::savePassword = !$pref::Game::savePassword;
+    %this.update();
+}
+
+function gameSavePasswordButton::update(%this)
+{
+    if ($pref::Game::savePassword == 1)
+    {
+        %this.setText("Yes");
+    }
+    else if ($pref::Game::savePassword == 0)
+    {
+        %this.setText("No");
+    }
+    else
+    {
+        $pref::Game::savePassword = 1;
+        %this.setText("Yes");
+    }
+}
+
+function gameToolTipsButton::onAction(%this)
+{
+    $pref::Game::toolTips = !$pref::Game::toolTips;
+    %this.update();
+}
+
+function gameToolTipsButton::update(%this)
+{
+    if ($pref::Game::toolTips == 1)
+    {
+        %this.setText("On");
+    }
+    else if ($pref::Game::toolTips == 0)
+    {
+        %this.setText("Off");
+    }
+    else
+    {
+        $pref::Game::toolTips = 1;
+        %this.setText("On");
+    }
+}
+
+function gameOutOfBoundsButton::onAction(%this)
+{
+    $pref::Game::outOfBounds = !$pref::Game::outOfBounds;
+    %this.update();
+}
+
+function gameOutOfBoundsButton::update(%this)
+{
+    if ($pref::Game::outOfBounds == 1)
+    {
+        %this.setText("On");
+    }
+    else if ($pref::Game::outOfBounds == 0)
+    {
+        %this.setText("Off");
+    }
+    else
+    {
+        $pref::Game::outOfBounds = 1;
+        %this.setText("On");
+    }
+}
+
+function gameParentalFilterButton::onAction(%this)
+{
+    if ($pref::Game::parentalFilter == 1)
+    {
+        gameDlg.hide();
+        parentPasswordDlg.schedule(150, getPassword);
+    }
+    else if ($pref::Game::parentalFilter == 0)
+    {
+        gameDlg.hide();
+        parentPasswordDlg.schedule(150, setPassword);
+    }
+}
+
+function gameParentalFilterButton::update(%this)
+{
+    if ($pref::Game::parentalFilter == 1)
+    {
+        %this.setText("On");
+    }
+    else if ($pref::Game::parentalFilter == 0)
+    {
+        %this.setText("Off");
+    }
+    else
+    {
+        $pref::Game::parentalFilter = 0;
+        %this.setText("On");
+    }
+}
+
+function gameDlg::setParentalFilter(%this, %value)
+{
+    $pref::Game::parentalFilter = %value;
+    gameParentalFilterButton.update();
+    ballNameHud.setVisible(!$pref::Game::parentalFilter);
+    scoreBoardHud.buildChildren();
+    lobbyPlayerList.update();
+    lobbyGui.enableChat(!$pref::Game::parentalFilter);
+}

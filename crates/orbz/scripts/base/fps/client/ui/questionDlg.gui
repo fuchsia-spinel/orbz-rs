@@ -1,0 +1,85 @@
+new GuiControl(questionDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(questionWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "360 150";
+        minExtent = "360 150";
+        text = "";
+        canMove = "1";
+        new GuiMLTextCtrl(questionText)
+        {
+            profile = "orbzTextProfile";
+            hAlign = "width";
+            hAlignPadding = "30";
+            position = "30 60";
+            lineSpacing = "2";
+            allowColorChars = "0";
+            maxChars = "-1";
+            lineCount = "0";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "questionDlg.onNo();";
+            text = "No";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "questionDlg.onYes();";
+            text = "Yes";
+            accelerator = "return";
+        };
+    };
+};
+
+function questionDlg::show(%this)
+{
+    Canvas.pushDialog(%this);
+    %x = getWord(questionWindow.getPosition(), 0);
+    %w = getWord(questionWindow.getExtent(), 0);
+    %h = getWord(questionWindow.minExtent, 1) + (questionText.lineCount * 22);
+    %y = (getWord($pref::Video::resolution, 1) - %h) / 2;
+    questionWindow.resize(%x, %y, %w, %h);
+    questionWindow.setAlpha(0);
+    questionWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function questionDlg::hide(%this)
+{
+    questionWindow.setAlpha(1);
+    questionWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function questionDlg::onNo(%this)
+{
+    %this.hide();
+    eval(%this.noCommand);
+}
+
+function questionDlg::onYes(%this)
+{
+    %this.hide();
+    eval(%this.yesCommand);
+}
+
+function questionDlg::setMessage(%this, %msg)
+{
+    questionText.lineCount = getRecordCount(%msg);
+    questionText.setText("<just:center>" @ %msg);
+}

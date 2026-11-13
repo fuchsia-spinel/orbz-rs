@@ -1,0 +1,63 @@
+# Orbz server + reverse proxy for one small VM (for example a DigitalOcean droplet).
+#   cp .env.example .env   # set DOMAIN and ACME_EMAIL
+#   docker compose up -d --build
+# Open on the droplet's firewall: TCP 80 (certificate issuing), TCP 443 (the game and the website), UDP 28002 (game server checks and NAT help).
+name: orbz
+
+services:
+  orbz:
+    build:
+      context: ..
+    image: orbz-server:local
+    restart: unless-stopped
+    init: true
+    environment:
+      ORBZ_PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
+      ORBZ_SITE_NAME: ${SITE_NAME:-Orbz}
+      ORBZ_COURSES_MODE: ${COURSES_MODE:-strict}
+    volumes:
+      - orbz-data:/data
+      - orbz-tls:/data/tls
+    ports:
+      - "28002:28002/udp"        # not proxied: the master talks UDP straight to the players' game servers
+    expose:
+      - "8443"                   # HTTPS, reachable by the proxy only (no published port)
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      orbz:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data           # certificates: keep this volume, Let's Encrypt limits how often one can ask
+      - caddy-config:/config
+      - orbz-tls:/orbz-tls:ro      # the server's own CA certificate, to check the link to it
+    networks: [internal]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+
+networks:
+  internal: {}
+
+volumes:
+  orbz-data:
+  orbz-tls:
+  caddy-data:
+  caddy-config:

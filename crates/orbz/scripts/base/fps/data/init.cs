@@ -1,0 +1,1 @@
+exec("./terrains/propertyMap.cs");

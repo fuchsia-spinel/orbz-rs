@@ -1,0 +1,142 @@
+new GuiControl(controlsDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(controlsWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "420 225";
+        text = "Control Options";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 62";
+            text = "Mouse Sensitivity";
+        };
+        new GuiAnimatedButtonCtrl(controlsMouseSensitivityButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 60";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set how fast the mouse will move.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "Mouse Invert";
+        };
+        new GuiAnimatedButtonCtrl(controlsMouseInvertButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 100";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Invert up and down mouse movements.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "controlsDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function controlsDlg::show(%this)
+{
+    controlsMouseSensitivityButton.update();
+    controlsMouseInvertButton.update();
+    Canvas.pushDialog(%this);
+    controlsWindow.setAlpha(0);
+    controlsWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function controlsDlg::hide(%this)
+{
+    controlsWindow.setAlpha(1);
+    controlsWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function controlsDlg::onClose(%this)
+{
+    %this.hide();
+    optionsDlg.schedule(150, show);
+}
+
+function controlsMouseSensitivityButton::onAction(%this)
+{
+    if ($pref::Input::MouseSensitivity < 1 || $pref::Input::MouseSensitivity > 5)
+    {
+        $pref::Input::MouseSensitivity = 2;
+    }
+    $pref::Input::MouseSensitivity++;
+    if ($pref::Input::MouseSensitivity > 5)
+    {
+        $pref::Input::MouseSensitivity = 1;
+    }
+    %this.update();
+}
+
+function controlsMouseSensitivityButton::update(%this)
+{
+    if ($pref::Input::MouseSensitivity == 1)
+    {
+        %this.setText("Slowest");
+    }
+    else if ($pref::Input::MouseSensitivity == 2)
+    {
+        %this.setText("Slow");
+    }
+    else if ($pref::Input::MouseSensitivity == 3)
+    {
+        %this.setText("Normal");
+    }
+    else if ($pref::Input::MouseSensitivity == 4)
+    {
+        %this.setText("Fast");
+    }
+    else if ($pref::Input::MouseSensitivity == 5)
+    {
+        %this.setText("Fastest");
+    }
+    else if ($pref::Input::MouseSensitivity $= "")
+    {
+        $pref::Input::MouseSensitivity = 3;
+        %this.setText("Normal");
+    }
+    else
+    {
+        %this.setText("Custom");
+    }
+}
+
+function controlsMouseInvertButton::onAction(%this)
+{
+    $pref::Controls::invertMouse = !$pref::Controls::invertMouse;
+    %this.update();
+}
+
+function controlsMouseInvertButton::update(%this)
+{
+    if ($pref::Controls::invertMouse)
+    {
+        %this.setText("On");
+    }
+    else
+    {
+        %this.setText("Off");
+    }
+}

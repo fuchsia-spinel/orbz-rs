@@ -1,0 +1,90 @@
+new GuiControl(finalScoresDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(finalScoresWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "300 380";
+        text = "Final Scores";
+        canMove = "1";
+        new GuiScrollCtrl(finalScoresScroll)
+        {
+            profile = "orbzScrollProfile";
+            position = "15 55";
+            hAlign = "width";
+            hAlignPadding = "15";
+            vAlign = "height";
+            vAlignPadding = "81";
+            willFirstRespond = "1";
+            hScrollBar = "alwaysOff";
+            vScrollBar = "dynamic";
+            constantThumbHeight = "0";
+            defaultLineHeight = "15";
+            childMargin = "0 0";
+            new GuiTextListCtrl(finalScoresList)
+            {
+                profile = "orbzTextArrayProfile";
+                position = "0 0";
+                columns = "0 35 150";
+                columnAligns = "0 0 2";
+                noDuplicates = "false";
+            };
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "finalScoresDlg.onOK();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function finalScoresDlg::show(%this)
+{
+    Canvas.pushDialog(%this);
+    finalScoresWindow.setAlpha(0);
+    finalScoresWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    %x = getWord(finalScoresWindow.getPosition(), 0);
+    %y = getWord(finalScoresWindow.getPosition(), 1);
+    %w = getWord(finalScoresWindow.getExtent(), 0);
+    %h = getWord(finalScoresWindow.getExtent(), 1);
+    finalScoresWindow.resize(%x, %y, %w, %h);
+    finalScoresList.clear();
+    for (%i = 0; %i < $nbrPlayers; %i++)
+    {
+        %index = $playerSnapshotScoreSortIdx[%i];
+        if ($pref::Game::parentalFilter && !$playerSnapshotIsLocal[%index])
+        {
+            %playerName = "Player " @ %index + 1;
+        }
+        else
+        {
+            %playerName = $playerSnapshotName[%index];
+        }
+        if (!$playerSnapshotSpectator[%index])
+        {
+            finalScoresList.addRow($playerSnapshotId[%index], %i + 1 TAB %playerName TAB $playerSnapshotScore[%index]);
+        }
+    }
+}
+
+function finalScoresDlg::hide(%this)
+{
+    finalScoresWindow.setAlpha(1);
+    finalScoresWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function finalScoresDlg::onOK(%this)
+{
+    %this.hide();
+    lobbyGui.showControls();
+}

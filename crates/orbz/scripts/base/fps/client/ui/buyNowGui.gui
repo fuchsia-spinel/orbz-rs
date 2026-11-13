@@ -1,0 +1,52 @@
+new GuiControl(buyNowGui)
+{
+    profile = "GuiModelessDialogProfile";
+    horizSizing = "right";
+    vertSizing = "bottom";
+    position = "0 0";
+    extent = "640 480";
+    minExtent = "8 8";
+    visible = "True";
+    setFirstResponder = "false";
+    modal = "false";
+    helpTag = "0";
+    new GuiAnimatedButtonCtrl(buyNowButton)
+    {
+        hAlign = "right";
+        hAlignPadding = "15";
+        vAlign = "bottom";
+        vAlignPadding = "0";
+        profile = "buyNowButtonProfile";
+        command = "purchaseProduct();";
+        tip = "";
+    };
+};
+
+function buyNowGui::show(%this)
+{
+    if (isProductRegistered())
+    {
+        return;
+    }
+    if (!isPurchaseSupported())
+    {
+        return;
+    }
+    buyNowButton.setAlpha(0);
+    Canvas.pushDialog(%this, 1);
+    buyNowButton.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function buyNowGui::hide(%this)
+{
+    if (isProductRegistered())
+    {
+        return;
+    }
+    if (!isPurchaseSupported())
+    {
+        return;
+    }
+    buyNowButton.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::dialogFadeTime + 10, popDialog, %this);
+}

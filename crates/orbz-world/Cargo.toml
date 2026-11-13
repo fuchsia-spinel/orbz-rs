@@ -1,0 +1,8 @@
+[package]
+name = "orbz-world"
+version = "0.1.0"
+edition = "2021"
+description = "Std-only 3D world for the Orbz port: terrain, interiors, shapes, a software rasterizer and the scene"
+
+[dependencies]
+orbz-gfx = { path = "../orbz-gfx" }

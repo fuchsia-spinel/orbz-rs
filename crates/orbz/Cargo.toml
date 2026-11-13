@@ -1,0 +1,32 @@
+[package]
+name = "orbz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Orbz Rust port: engine runtime (TorqueScript host, console natives, networking, crypto)"
+
+[lib]
+name = "orbz"
+path = "src/lib.rs"
+
+[[bin]]
+name = "orbz"
+path = "src/main.rs"
+
+[features]
+default = ["tls", "aead"]
+tls = ["orbz-net/tls"]
+aead = ["orbz-crypto/aead"]
+# Reaches the master over plain HTTP when ORBZ_INSECURE_TEST_TRANSPORT is set, for end-to-end tests. Never enable in a release.
+insecure-test-transport = []
+
+[dependencies]
+torquescript = { path = "../torquescript" }
+orbz-gfx = { path = "../orbz-gfx" }
+orbz-gui = { path = "../orbz-gui" }
+orbz-game = { path = "../orbz-game" }
+orbz-gl = { path = "../orbz-gl" }
+orbz-sdl = { path = "../orbz-sdl" }
+orbz-world = { path = "../orbz-world" }
+orbz-crypto = { path = "../orbz-crypto", default-features = false }
+orbz-net = { path = "../orbz-net", default-features = false }

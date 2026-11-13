@@ -1,0 +1,12 @@
+[package]
+name = "orbz-game"
+version = "0.1.0"
+edition = "2021"
+description = "In-process game layer for the Orbz port: local client/server connections, the 3D scene, cameras and ball physics"
+
+[dependencies]
+torquescript = { path = "../torquescript" }
+orbz-gfx = { path = "../orbz-gfx" }
+orbz-gui = { path = "../orbz-gui" }
+orbz-world = { path = "../orbz-world" }
+orbz-audio = { path = "../orbz-audio" }

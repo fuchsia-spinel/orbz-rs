@@ -1,0 +1,182 @@
+name: ci
+
+# Tests on Linux, macOS and Windows; release binaries for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows;
+# the Python server tests; and the Docker image + reverse proxy. A tag like v0.2.0 also publishes a GitHub release.
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+# There is no Cargo.lock in the repository yet (the first build needs network access). After the first green run commit the one
+# it creates, so builds are repeatable, and add --locked to the cargo commands below.
+jobs:
+  rust-tests:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      ORBZ_SERVER_DIR: ${{ github.workspace }}/server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: "Linux: software OpenGL (Mesa llvmpipe) and SDL2 for the renderer and window tests"
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri libsdl2-2.0-0 xvfb
+      - name: "macOS: SDL2"
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+      # the GL parity tests skip themselves when no OpenGL context can be made (macOS and Windows runners have none)
+      - name: cargo test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX" cargo test --workspace --release
+          else
+            cargo test --workspace --release
+          fi
+
+  server-tests:
+    name: server tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests
+        working-directory: server
+
+  build:
+    name: build ${{ matrix.name }}
+    needs: [rust-tests, server-tests]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the oldest Ubuntu runner keeps the glibc requirement low
+          - {name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, smoke: window}
+          # hosted arm64 runners are free for public repositories; for a private one remove this line or use your own runner
+          - {name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, smoke: window}
+          - {name: macos-arm64, os: macos-14, target: aarch64-apple-darwin, smoke: window}
+          # built on the arm64 runner (cross-compiled); run only when Rosetta is there
+          - {name: macos-x86_64, os: macos-14, target: x86_64-apple-darwin, smoke: none}
+          - {name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, smoke: headless}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: "Linux: SDL2 runtime and a virtual display for the smoke test"
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 xvfb libegl1 libegl-mesa0 libgl1-mesa-dri
+      - name: "macOS: SDL2"
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+      - name: cargo build
+        run: cargo build --release -p orbz --target ${{ matrix.target }}
+      - name: smoke test (a game folder with one script; no game files are needed)
+        shell: bash
+        if: matrix.smoke != 'none'
+        run: |
+          bin=target/${{ matrix.target }}/release/orbz
+          [ "$RUNNER_OS" = "Windows" ] && bin=$bin.exe
+          mkdir smoke
+          printf 'echo("orbz-ci-ok");\nschedule(300, 0, quit);\n' > smoke/main.cs
+          "$bin" --help > /dev/null
+          if [ "${{ matrix.smoke }}" = "window" ]; then
+            # the real window layer with SDL loaded at run time, on SDL's dummy video/audio drivers
+            export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+            if [ "$RUNNER_OS" = "Linux" ]; then run="xvfb-run -a"; else run=""; fi
+            $run "$bin" --root smoke --server https://127.0.0.1:1 2>&1 | tee smoke.log
+          else
+            "$bin" --headless --root smoke --server https://127.0.0.1:1 --seconds 2 2>&1 | tee smoke.log
+          fi
+          grep -q orbz-ci-ok smoke.log
+          ! grep -q "cannot open a window" smoke.log
+      - name: package
+        shell: bash
+        run: |
+          d=orbz-${{ matrix.name }}
+          mkdir "$d"
+          bin=target/${{ matrix.target }}/release/orbz
+          [ "$RUNNER_OS" = "Windows" ] && bin=$bin.exe
+          cp "$bin" "$d/"
+          cp docs/PLATFORMS.md "$d/PLATFORMS.md"
+          printf '# copy to orbz.cfg next to the program\nserver = https://orbz.example.com\n# ca-file = ca.pem\n' > "$d/orbz.cfg.example"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # a copy of SDL2 next to the program, so nothing needs installing (the program looks there first)
+            cp "$(brew --prefix sdl2)/lib/libSDL2-2.0.0.dylib" "$d/" || true
+            printf 'If macOS says the program cannot be opened: xattr -d com.apple.quarantine orbz libSDL2-2.0.0.dylib\n' > "$d/MACOS-README.txt"
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z a "$d.zip" "$d" > /dev/null; else tar czf "$d.tar.gz" "$d"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbz-${{ matrix.name }}
+          path: |
+            orbz-${{ matrix.name }}.tar.gz
+            orbz-${{ matrix.name }}.zip
+          if-no-files-found: error
+
+  docker:
+    name: server image + reverse proxy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: compose file is valid
+        working-directory: server/deploy
+        run: DOMAIN=localhost ACME_EMAIL=ci@example.com docker compose config --quiet
+      - name: start the server and Caddy (DOMAIN=localhost, so Caddy uses its own local CA)
+        working-directory: server/deploy
+        run: DOMAIN=localhost ACME_EMAIL=ci@example.com docker compose up -d --build --wait --wait-timeout 180
+      - name: the website and the health check answer through the proxy
+        run: |
+          curl -fsSk https://localhost/healthz | grep -x ok
+          curl -fsSk https://localhost/ | grep -qi "<html"
+      - name: logs on failure
+        if: failure()
+        working-directory: server/deploy
+        run: DOMAIN=localhost ACME_EMAIL=ci@example.com docker compose logs --no-color
+      - name: stop
+        if: always()
+        working-directory: server/deploy
+        run: DOMAIN=localhost ACME_EMAIL=ci@example.com docker compose down -v
+
+  release:
+    name: publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

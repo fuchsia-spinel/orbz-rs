@@ -1,0 +1,287 @@
+new GuiControl(loadingGui)
+{
+    profile = "orbzContentProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiBitmapCtrl(loadingBackground)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./orbz/background.jpg";
+        hAlign = "width";
+        vAlign = "height";
+        new GuiBitmapCtrl(loadingProductLogo)
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/logo.png";
+            hAlign = "center";
+            position = "0 0";
+            extent = "374 150";
+        };
+        new GuiBitmapCtrl(loadingCompanyLogo)
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/21-6.png";
+            hAlign = "center";
+            vAlign = "bottom";
+            position = "0 0";
+            extent = "300 150";
+        };
+        new GuiBitmapCtrl(loadingPublisherLogo)
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/publisher.png";
+            position = "0 0";
+            vAlign = "bottom";
+            extent = "300 150";
+        };
+        new GuiTextCtrl(loadingVersionText)
+        {
+            profile = "orbzSmallerTextProfile";
+            hAlign = "right";
+            hAlignPadding = "5";
+            vAlign = "bottom";
+            text = "v" @ getVersionString();
+        };
+        new GuiWindowCtrl(loadingWindow)
+        {
+            profile = "orbzButtonWindowProfile";
+            hAlign = "center";
+            vAlign = "center";
+            extent = "250 190";
+            text = "Loading Course";
+            alpha = "0.0";
+            visible = "0";
+            new GuiWindowCtrl(loadingProgressControl)
+            {
+                profile = "orbzControlProfile";
+                position = "30 60";
+                extent = "0 40";
+                hAlign = "width";
+                hAlignPadding = "30";
+                new GuiProgressCtrl(loadingProgress)
+                {
+                    profile = "orbzProgressProfile";
+                    position = "4 8";
+                    hAlign = "width";
+                    hAlignPadding = "4";
+                    vAlign = "height";
+                    vAlignPadding = "8";
+                };
+                new GuiTextCtrl(loadingProgressText)
+                {
+                    profile = "orbzSmallerCenteredTextProfile";
+                    hAlign = "width";
+                    vAlign = "center";
+                    vAlignPadding = "-1";
+                };
+            };
+            new GuiTextCtrl(loadingWaitingText)
+            {
+                profile = "orbzSmallerCenteredTextProfile";
+                position = "0 66";
+                hAlign = "width";
+            };
+            new GuiAnimatedButtonCtrl(loadingCancelButton)
+            {
+                hAlign = "center";
+                vAlign = "bottom";
+                vAlignPadding = "9";
+                profile = "windowButtonProfile";
+                command = "loadingGui.onCancel();";
+                text = "Cancel";
+                accelerator = "escape";
+            };
+        };
+        new GuiWindowCtrl(loadingWindow2)
+        {
+            profile = "orbzTitleWindowProfile";
+            hAlign = "center";
+            vAlign = "center";
+            extent = "250 140";
+            text = "Loading Course";
+            alpha = "0.0";
+            visible = "0";
+            new GuiWindowCtrl(loadingProgressControl2)
+            {
+                profile = "orbzControlProfile";
+                position = "30 60";
+                extent = "0 40";
+                hAlign = "width";
+                hAlignPadding = "30";
+                new GuiProgressCtrl(loadingProgress2)
+                {
+                    profile = "orbzProgressProfile";
+                    position = "4 8";
+                    hAlign = "width";
+                    hAlignPadding = "4";
+                    vAlign = "height";
+                    vAlignPadding = "8";
+                };
+                new GuiTextCtrl(loadingProgressText2)
+                {
+                    profile = "orbzSmallerCenteredTextProfile";
+                    hAlign = "width";
+                    vAlign = "center";
+                    vAlignPadding = "-1";
+                };
+            };
+            new GuiTextCtrl(loadingWaitingText2)
+            {
+                profile = "orbzSmallerCenteredTextProfile";
+                position = "0 66";
+                hAlign = "width";
+            };
+        };
+    };
+};
+
+function loadingGui::show(%this, %text, %backButton)
+{
+    loadingWindow.setVisible(0);
+    loadingWindow2.setVisible(0);
+    %controlDelay = 0;
+    if (Canvas.getContent() != loadingGui.getId())
+    {
+        Canvas.setContent(%this);
+        if (%this.fadeIn || %this.fadeIn $= "")
+        {
+            loadingBackground.setAlpha(0);
+            loadingBackground.animateAlpha(1, 0, $pref::Interface::fadeTime);
+            %controlDelay = $pref::Interface::fadeTime;
+        }
+        else
+        {
+            loadingBackground.setAlpha(1);
+            %this.fadeIn = 1;
+        }
+    }
+    %this.schedule(100, showControls, %text, %backButton);
+}
+
+function loadingGui::hide(%this)
+{
+    %this.hideControls();
+    if (%this.fadeOut || %this.fadeOut $= "")
+    {
+        loadingBackground.setAlpha(1);
+        loadingBackground.animateAlpha(0, 0, $pref::Interface::fadeTime);
+    }
+    else
+    {
+        %this.fadeOut = 1;
+    }
+}
+
+function loadingGui::showControls(%this, %text, %backButton)
+{
+    if (%this.skipLoadingWindow)
+    {
+        %this.skipLoadingWindow = 0;
+        return;
+    }
+    loadingWindow.setVisible(%backButton);
+    loadingWindow2.setVisible(!%backButton);
+    loadingProgressControl.setVisible(%backButton);
+    loadingProgressControl2.setVisible(!%backButton);
+    loadingWaitingText.setVisible(0);
+    loadingWaitingText2.setVisible(0);
+    if (%backButton)
+    {
+        %this.loadingWindow = loadingWindow;
+        %this.loadingProgress = loadingProgress;
+        %this.loadingProgressText = loadingProgressText;
+        %this.loadingProgressControl = loadingProgressControl;
+        %this.loadingWaitingText = loadingWaitingText;
+    }
+    else
+    {
+        %this.loadingWindow = loadingWindow2;
+        %this.loadingProgress = loadingProgress2;
+        %this.loadingProgressText = loadingProgressText2;
+        %this.loadingProgressControl = loadingProgressControl2;
+        %this.loadingWaitingText = loadingWaitingText2;
+    }
+    %this.loadingWindow.setText(%text);
+    %this.loadingWindow.setAlpha(0);
+    %this.loadingWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    %this.setProgress(0);
+    loadingCancelButton.setVisible(%backButton);
+}
+
+function loadingGui::hideControls(%this)
+{
+    %this.loadingWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function loadingGui::onCancel(%this)
+{
+    if ($performanceTest)
+    {
+        perfTestCancelled();
+        return;
+    }
+    %this.hideControls();
+    if (%this.backCommand $= "")
+    {
+        %this.backCommand = backToMainMenu;
+    }
+    schedule(350, 0, %this.backCommand);
+    %this.backCommand = "";
+}
+
+function loadingGui::setProgress(%this, %value)
+{
+    if (%this.loadingProgress !$= "")
+    {
+        %this.loadingProgress.setValue(%value);
+    }
+    if (%this.loadingProgressText !$= "")
+    {
+        %this.loadingProgressText.setText(mCeil(%value * 100) @ "%");
+    }
+}
+
+function loadingGui::getProgress(%this)
+{
+    if (%this.loadingProgress !$= "")
+    {
+        return %this.loadingProgress.getValue();
+    }
+}
+
+function loadingGui::setWaiting(%this, %loadedPlayers, %totalPlayers)
+{
+    %msg = "";
+    if (%totalPlayers - %loadedPlayers > 0)
+    {
+        %msg = %totalPlayers - %loadedPlayers @ " player(s) still loading...";
+    }
+    else if (%this.startMessage !$= "")
+    {
+        %msg = %this.startMessage;
+        %this.startMessage = "";
+    }
+    if (%msg !$= "")
+    {
+        %this.loadingProgressControl.setVisible(0);
+        %this.loadingWaitingText.setVisible(1);
+        %this.loadingWaitingText.setText(%msg);
+    }
+}
+
+function loadingGui::setBackgroundBitmap(%this, %bitmap, %logos)
+{
+    if (%logos $= "")
+    {
+        %logos = 1;
+    }
+    loadingCompanyLogo.setVisible(%logos);
+    loadingProductLogo.setVisible(%logos);
+    loadingPublisherLogo.setVisible(%logos);
+    loadingVersionText.setVisible(%logos);
+    if (%bitmap $= "")
+    {
+        %bitmap = "fps/client/ui/orbz/background.jpg";
+    }
+    loadingBackground.setBitmap(%bitmap);
+}

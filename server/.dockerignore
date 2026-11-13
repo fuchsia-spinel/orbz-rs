@@ -1,0 +1,12 @@
+tests
+tools
+deploy
+docker/*.md
+**/__pycache__
+*.pyc
+certs
+data
+*.sqlite
+*.sqlite-*
+*.json
+!orbz-server.example.json

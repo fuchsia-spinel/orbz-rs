@@ -1,0 +1,67 @@
+new GuiControl(botzDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(botzWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "250 245";
+        text = "Botz Menu";
+        canMove = "1";
+        new GuiAnimatedButtonCtrl(botzAddButton)
+        {
+            position = "0 55";
+            hAlign = "center";
+            profile = "addButtonProfile";
+            tip = "Add a Bot to the lobby.";
+        };
+        new GuiAnimatedButtonCtrl(botzRemoveButton)
+        {
+            position = "0 115";
+            hAlign = "center";
+            profile = "removeButtonProfile";
+            tip = "Remove a Bot from the lobby.";
+        };
+        new GuiAnimatedButtonCtrl(botzCloseButton)
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function botzDlg::show(%this)
+{
+    botzWindow.setAlpha(0);
+    Canvas.pushDialog(%this);
+    botzWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function botzDlg::hide(%this)
+{
+    botzWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule(125, popDialog, %this);
+}
+
+function botzCloseButton::onAction(%this)
+{
+    botzDlg.hide();
+    lobbyQuitDlg.schedule(150, show);
+}
+
+function botzRemoveButton::onAction(%this)
+{
+    commandToServer('removeBot');
+}
+
+function botzAddButton::onAction(%this)
+{
+    commandToServer('addBot');
+}

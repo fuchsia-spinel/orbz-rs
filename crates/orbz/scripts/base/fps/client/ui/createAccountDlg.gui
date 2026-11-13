@@ -1,0 +1,156 @@
+new GuiControl(createAccountDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(createAccountWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "360 200";
+        text = "New Player";
+        canMove = "1";
+        new GuiTextCtrl(createAccountText)
+        {
+            profile = "orbzCenteredTextProfile";
+            position = "0 60";
+            hAlign = "width";
+            extent = "0 30";
+            text = "";
+        };
+        new GuiTextCtrl(createAccountText2)
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            position = "0 85";
+            hAlign = "width";
+            extent = "0 30";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl(createAccountButton)
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "createAccountDlg.onButton();";
+            text = "Cancel";
+            accelerator = "escape";
+        };
+    };
+};
+
+function createAccountDlg::show(%this)
+{
+    createAccountText.setText("Registering Name");
+    createAccountText2.setText("Please wait...");
+    createAccountButton.setVisible(1);
+    createAccountButton.setText("Cancel");
+    Canvas.pushDialog(%this);
+    createAccountWindow.setAlpha(0);
+    createAccountWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    if ($pref::Player::Name $= "")
+    {
+        createAccountText.setText("Name Is Required");
+        createAccountText2.setText("Please enter a name to register.");
+        createAccountButton.setText("Ok");
+    }
+    else if ($Client::orsPassword $= "")
+    {
+        createAccountText.setText("Password Is Required");
+        createAccountText2.setText("Please enter a password to register.");
+        createAccountButton.setText("Ok");
+    }
+    else if ($pref::Player::Email $= "")
+    {
+        createAccountText.setText("E-Mail Is Required");
+        createAccountText2.setText("Please enter an email address to register.");
+        createAccountButton.setText("Ok");
+    }
+    else if ($Client::orsPassword !$= $Client::orsVerifyPassword)
+    {
+        createAccountText.setText("Passwords Don't Match");
+        createAccountText2.setText("Re-Type your password and try again.");
+        createAccountButton.setText("Ok");
+    }
+    else if (strlen($pref::Player::Name) < 5)
+    {
+        createAccountText.setText("Invalid Name");
+        createAccountText2.setText("Player name must contain 5+ characters.");
+        createAccountButton.setText("Ok");
+    }
+    else if (strlen($Client::orsPassword) < 5)
+    {
+        createAccountText.setText("Invalid Password");
+        createAccountText2.setText("Password must contain 5+ characters.");
+        createAccountButton.setText("Ok");
+    }
+    else
+    {
+        %this.startSchedule = %this.schedule(750, startProcess);
+    }
+}
+
+function createAccountDlg::hide(%this)
+{
+    createAccountWindow.setAlpha(1);
+    createAccountWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function createAccountDlg::onButton(%this)
+{
+    Cancel(%this.startSchedule);
+    rankServer.cancelRequest();
+    %this.hide();
+    newPlayerDlg.schedule(150, show);
+}
+
+function createAccountDlg::startProcess(%this)
+{
+    createAccountButton.setVisible(0);
+    rankServer.createAccount($pref::Player::Name, $Client::orsPassword, $pref::Player::Email, getPublisherString(), "createAccountDlg.endProcess();");
+}
+
+function createAccountDlg::endProcess(%this)
+{
+    %success = getSection(rankServer.retValue, 0, "^");
+    if (%success)
+    {
+        $rankServerId = getSection(rankServer.retValue, 1, "^");
+        $playerRank = getSection(rankServer.retValue, 2, "^");
+        %this.hide();
+        loginDlg.nextDlg.schedule(150, show);
+    }
+    else
+    {
+        createAccountButton.setVisible(1);
+        createAccountButton.setText("Ok");
+        %errorCode = getSection(rankServer.retValue, 1, "^");
+        if (%errorCode == 1)
+        {
+            createAccountText.setText("Name Already Exists");
+            createAccountText2.setText("Choose a different name and try again.");
+        }
+        else if (%errorCode == 2)
+        {
+            createAccountText.setText("Invalid Player Name");
+            createAccountText2.setText("Player name must contain 5+ characters.");
+        }
+        else if (%errorCode == 3)
+        {
+            createAccountText.setText("Invalid Password");
+            createAccountText2.setText("Password must contain 5+ characters.");
+        }
+        else if (%errorCode == 4)
+        {
+            createAccountText.setText("Invalid E-Mail");
+            createAccountText2.setText("Please enter a valid e-mail address.");
+        }
+        else
+        {
+            createAccountText.setText("Server Unavailable");
+            createAccountText2.setText("Please try again later.");
+        }
+    }
+}

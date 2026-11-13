@@ -1,0 +1,188 @@
+new GuiControl(lobbyQuitDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(lobbyQuitWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "250 425";
+        maxExtent = "250 425";
+        minExtent = "250 365";
+        text = "Lobby Menu";
+        canMove = "1";
+        new GuiAnimatedButtonCtrl(lobbyQuitBotzButton)
+        {
+            position = "0 55";
+            startPosition = "0 55";
+            hAlign = "center";
+            profile = "botzButtonProfile";
+            command = "lobbyQuitDlg.onBotz();";
+            tip = "Add or remove Botz from the lobby.";
+        };
+        new GuiAnimatedButtonCtrl(lobbyQuitHelpButton)
+        {
+            position = "0 115";
+            startPosition = "0 115";
+            hAlign = "center";
+            profile = "helpButtonProfile";
+            command = "lobbyQuitDlg.onHelp();";
+            tip = "Having trouble? Look here first.";
+        };
+        new GuiAnimatedButtonCtrl(lobbyQuitOptionsButton)
+        {
+            position = "0 175";
+            startPosition = "0 175";
+            hAlign = "center";
+            profile = "optionsButtonProfile";
+            command = "lobbyQuitDlg.onOptions();";
+            tip = "All of the game options are available here.";
+        };
+        new GuiAnimatedButtonCtrl(lobbyQuitMainButton)
+        {
+            position = "0 235";
+            startPosition = "0 235";
+            hAlign = "center";
+            profile = "mainButtonProfile";
+            command = "lobbyQuitDlg.onMain();";
+            tip = "Exit to the Main Menu.";
+        };
+        new GuiAnimatedButtonCtrl(lobbyQuitQuitButton)
+        {
+            position = "0 295";
+            startPosition = "0 295";
+            hAlign = "center";
+            profile = "quitButtonProfile";
+            command = "lobbyQuitDlg.onQuit();";
+            tip = "Quit Orbz and return to the desktop.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "lobbyQuitDlg.onResume();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function lobbyQuitDlg::show(%this)
+{
+    lobbyQuitWindow.setAlpha(0);
+    Canvas.pushDialog(%this);
+    %x = getWord(lobbyQuitWindow.getPosition(), 0);
+    %y = getWord(lobbyQuitWindow.getPosition(), 1);
+    %w = getWord(lobbyQuitWindow.getExtent(), 0);
+    %h = getWord(lobbyQuitWindow.getExtent(), 1);
+    if (playerList_isLocalPlayerTheHost())
+    {
+        lobbyQuitBotzButton.setVisible(1);
+        lobbyQuitHelpButton.position = lobbyQuitHelpButton.startPosition;
+        lobbyQuitOptionsButton.position = lobbyQuitOptionsButton.startPosition;
+        lobbyQuitMainButton.position = lobbyQuitMainButton.startPosition;
+        lobbyQuitQuitButton.position = lobbyQuitQuitButton.startPosition;
+        %h = getWord(lobbyQuitWindow.maxExtent, 1);
+    }
+    else
+    {
+        lobbyQuitBotzButton.setVisible(0);
+        lobbyQuitHelpButton.position = lobbyQuitBotzButton.startPosition;
+        lobbyQuitOptionsButton.position = lobbyQuitHelpButton.startPosition;
+        lobbyQuitMainButton.position = lobbyQuitOptionsButton.startPosition;
+        lobbyQuitQuitButton.position = lobbyQuitMainButton.startPosition;
+        %h = getWord(lobbyQuitWindow.minExtent, 1);
+    }
+    lobbyQuitWindow.resize(%x, %y, %w, %h);
+    lobbyQuitWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function lobbyQuitDlg::hide(%this)
+{
+    lobbyQuitWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule(125, popDialog, %this);
+}
+
+function lobbyQuitDlg::onWake(%this)
+{
+}
+
+function lobbyQuitDlg::onResume(%this)
+{
+    if (playerList_isLocalPlayerTheHost())
+    {
+        lobbyStartWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    }
+    lobbyMenuWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    %this.hide();
+}
+
+function lobbyQuitDlg::onHelp(%this)
+{
+    HelpDlg.toggle();
+}
+
+function lobbyQuitDlg::onOptions(%this)
+{
+    %this.hide();
+    optionsDlg.lastDlg = %this;
+    optionsDlg.schedule(150, show);
+}
+
+function lobbyQuitDlg::onBotz(%this)
+{
+    %this.hide();
+    botzDlg.schedule(150, show);
+}
+
+function lobbyQuitDlg::onMain(%this)
+{
+    %this.hide();
+    questionWindow.setText("Return to Main Menu");
+    questionDlg.setMessage("Are you sure you want to\nexit to the Main Menu?");
+    questionDlg.noCommand = "lobbyQuitDlg.schedule(150, show);";
+    questionDlg.yesCommand = "lobbyQuitDlg.startMain();";
+    questionDlg.schedule(150, show);
+}
+
+function lobbyQuitDlg::onQuit(%this)
+{
+    %this.hide();
+    questionWindow.setText("Quit Game");
+    questionDlg.setMessage("Are you sure you want to\nquit the game?");
+    questionDlg.noCommand = "lobbyQuitDlg.schedule(150, show);";
+    questionDlg.yesCommand = "lobbyQuitDlg.startQuit();";
+    questionDlg.schedule(150, show);
+}
+
+function lobbyQuitDlg::startLobby(%this)
+{
+    %this.hide();
+}
+
+function lobbyQuitDlg::startMain(%this)
+{
+    %this.hide();
+    lobbyGui.hide();
+    loadingGui.setBackgroundBitmap();
+    schedule(350, 0, loadMainMenu, 1);
+}
+
+function lobbyQuitDlg::startQuit(%this)
+{
+    fadeMusic();
+    %this.hide();
+    lobbyGui.hide();
+    if (!isProductRegistered() && isExitGuiSupported())
+    {
+        exitGui.schedule($pref::Interface::fadeTime, show);
+    }
+    else
+    {
+        schedule($pref::Interface::fadeTime, 0, quit);
+    }
+}

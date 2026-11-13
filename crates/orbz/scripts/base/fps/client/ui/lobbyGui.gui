@@ -1,0 +1,987 @@
+new MessageVector(HudMessageVector);
+
+new GuiControl(lobbyGui)
+{
+    profile = "orbzContentProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiBitmapCtrl(lobbyBackground)
+    {
+        profile = "GuiDefaultProfile";
+        hAlign = "width";
+        vAlign = "height";
+    };
+    new GuiBitmapCtrl(lobbyDemoBitmap)
+    {
+        position = "0 100";
+        profile = "GuiDefaultProfile";
+        hAlign = "center";
+        bitmap = "./orbz/demo.png";
+        extent = "92 28";
+        alpha = "0";
+    };
+    new GuiBitmapCtrl(lobbyNotAvailableInDemo)
+    {
+        profile = "GuiDefaultProfile";
+        position = "0 134";
+        extent = "260 55";
+        hAlign = "center";
+        bitmap = "./orbz/notAvailableInDemo.png";
+    };
+    new GuiControl(lobbyMessages)
+    {
+        profile = "orbzLobbyMessageProfile";
+        position = "5 95";
+        hAlign = "width";
+        hAlignPadding = "5";
+        vAlign = "height";
+        vAlignPadding = "95";
+        direction = "up";
+        fadeDelay = "20000";
+        fadeDuration = "3000";
+        lineHeight = "28";
+        scrollRate = "0.5";
+    };
+    new GuiWindowCtrl(lobbyPlayerWindow)
+    {
+        profile = "orbzTitleWindowProfile";
+        position = "5 95";
+        extent = "250 200";
+        minExtent = "250 200";
+        maxExtent = "250 410";
+        text = "Players";
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerTextProfile";
+            position = "184 36";
+            extent = "0 20";
+            text = "Rank";
+        };
+        new GuiScrollCtrl(lobbyPlayerScroll)
+        {
+            profile = "orbzScrollProfile";
+            position = "20 60";
+            extent = "200 0";
+            vAlign = "height";
+            vAlignPadding = "30";
+            willFirstRespond = "1";
+            hScrollBar = "alwaysOff";
+            vScrollBar = "alwaysOff";
+            constantThumbHeight = "0";
+            defaultLineHeight = "15";
+            childMargin = "0 0";
+            new GuiTextListCtrl(lobbyPlayerList)
+            {
+                profile = "orbzSmallerTextArrayProfile";
+                position = "0 0";
+                columns = "0 20 150";
+                columnAligns = "0 0 2";
+                fitParentWidth = "1";
+                clipColumnText = "1";
+                noDuplicates = "false";
+                altCommand = "lobbyPlayerList.onKick();";
+            };
+        };
+    };
+    new GuiWindowCtrl(lobbyOrbWindow)
+    {
+        profile = "orbzTitleWindowProfile";
+        position = "5 95";
+        hAlign = "right";
+        hAlignPadding = "5";
+        extent = "250 200";
+        text = "Orb";
+        new GuiObjectViewCtrl(lobbyOrbView)
+        {
+            profile = "GuiDefaultProfile";
+            extent = "138 108";
+            hAlign = "center";
+            vAlign = "center";
+        };
+        new GuiTextCtrl(lobbyOrbNameText)
+        {
+            profile = "orbzCenteredTextProfile";
+            hAlign = "width";
+            vAlign = "bottom";
+            vAlignPadding = "14";
+            extent = "0 30";
+            text = "Orb Name";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            profile = "orbzLeftArrowButtonProfile";
+            position = "20 0";
+            vAlign = "center";
+            extent = "26 26";
+            command = "lobbyGui.onPreviousOrb();";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            profile = "orbzRightArrowButtonProfile";
+            position = "130 0";
+            hAlign = "right";
+            hAlignPadding = "20";
+            vAlign = "center";
+            extent = "26 26";
+            command = "lobbyGui.onNextOrb();";
+            text = "";
+        };
+    };
+    new GuiWindowCtrl(lobbyChatWindow)
+    {
+        profile = "orbzWindowProfile";
+        hAlign = "center";
+        vAlign = "bottom";
+        vAlignPadding = "5";
+        extent = "430 80";
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 24";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl(lobbyChatEdit)
+        {
+            profile = "orbzTextEditProfile";
+            position = "37 25";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+            altCommand = "$ThisControl.eval();";
+            maxLength = "100";
+            setFirstResponder = "1";
+        };
+    };
+    new GuiWindowCtrl(lobbyCourseWindow)
+    {
+        profile = "orbzWindowProfile";
+        position = "5 5";
+        hAlign = "width";
+        hAlignPadding = "5";
+        extent = "0 80";
+        new GuiTextCtrl(lobbyCourseNameLabel)
+        {
+            profile = "orbzLargestCenteredTextProfile";
+            hAlign = "width";
+            position = "0 9";
+            text = "Glacial Chasm";
+        };
+        new GuiTextCtrl(lobbyCourseSizeLabel)
+        {
+            profile = "orbzLargerCenteredTextProfile";
+            hAlign = "width";
+            position = "0 37";
+            text = "Hard";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzCenteredTextProfile";
+            position = "0 12";
+            extent = "200 30";
+            text = "Rounds";
+        };
+        new GuiTextCtrl(lobbyRoundsLabel)
+        {
+            profile = "orbzCenteredTextProfile";
+            position = "0 37";
+            extent = "200 30";
+            text = "2";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzCenteredTextProfile";
+            hAlign = "right";
+            position = "50 12";
+            extent = "200 30";
+            text = "Time Limit";
+        };
+        new GuiTextCtrl(lobbyTimeLimitLabel)
+        {
+            profile = "orbzCenteredTextProfile";
+            hAlign = "right";
+            position = "50 37";
+            extent = "200 30";
+            text = "None";
+        };
+        new GuiAnimatedButtonCtrl(lobbyPreviousCourseButton)
+        {
+            profile = "orbzLeftArrowButtonProfile";
+            hAlign = "center";
+            hAlignPadding = "-160";
+            vAlign = "center";
+            extent = "38 38";
+            command = "lobbyGui.onPreviousCourse();";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl(lobbyNextCourseButton)
+        {
+            profile = "orbzRightArrowButtonProfile";
+            hAlign = "center";
+            hAlignPadding = "160";
+            vAlign = "center";
+            extent = "38 38";
+            command = "lobbyGui.onNextCourse();";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl(lobbyRoundsDecButton)
+        {
+            profile = "orbzSmallLeftArrowButtonProfile";
+            position = "44 0";
+            vAlign = "center";
+            vAlignPadding = "12";
+            extent = "26 26";
+            command = "lobbyGui.onDecRounds();";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl(lobbyRoundsIncButton)
+        {
+            profile = "orbzSmallRightArrowButtonProfile";
+            position = "130 0";
+            vAlign = "center";
+            vAlignPadding = "12";
+            extent = "26 26";
+            command = "lobbyGui.onIncRounds();";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl(lobbyTimeLimitDecButton)
+        {
+            profile = "orbzSmallLeftArrowButtonProfile";
+            hAlign = "right";
+            hAlignPadding = "140";
+            vAlign = "center";
+            vAlignPadding = "12";
+            extent = "26 26";
+            command = "lobbyGui.onDecTimeLimit();";
+            text = "";
+        };
+        new GuiAnimatedButtonCtrl(lobbyTimeLimitIncButton)
+        {
+            profile = "orbzSmallRightArrowButtonProfile";
+            hAlign = "right";
+            hAlignPadding = "34";
+            vAlign = "center";
+            vAlignPadding = "12";
+            extent = "26 26";
+            command = "lobbyGui.onIncTimeLimit();";
+            text = "";
+        };
+    };
+    new GuiWindowCtrl(lobbyMenuWindow)
+    {
+        profile = "orbzWindowProfile";
+        position = "5 0";
+        vAlign = "bottom";
+        vAlignPadding = "5";
+        extent = "170 80";
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "center";
+            profile = "menuButtonProfile";
+            command = "lobbyGui.onMenu();";
+        };
+    };
+    new GuiWindowCtrl(lobbyStartWindow)
+    {
+        profile = "orbzWindowProfile";
+        extent = "170 80";
+        hAlign = "right";
+        hAlignPadding = "5";
+        vAlign = "bottom";
+        vAlignPadding = "5";
+        alpha = "0.0";
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "center";
+            profile = "startButtonProfile";
+            command = "lobbyGui.onStart();";
+        };
+    };
+    new GuiTextCtrl(lobbyTipText)
+    {
+        profile = "orbzLobbyMessageProfile";
+        vAlign = "bottom";
+        hAlign = "width";
+        text = "";
+        visible = "0";
+    };
+};
+
+new ActionMap(lobbyMap);
+lobbyMap.bind(keyboard, escape, showLobbyQuitDlg);
+
+function lobbyGui::show(%this)
+{
+    if (%this.retailServer $= "")
+    {
+        %this.retailServer = 1;
+    }
+    startMusic("MenuMusic");
+    Canvas.setContent(%this);
+    if (%this.fadeIn || %this.fadeIn $= "")
+    {
+        lobbyBackground.setAlpha(0);
+        lobbyBackground.animateAlpha(1, 0, $pref::Interface::fadeTime);
+    }
+    else
+    {
+        lobbyBackground.setAlpha(1);
+        %this.fadeIn = 1;
+    }
+    messageScroll_clear(lobbyMessages);
+    %this.showControls();
+    %this.orbIndex = $pref::Player::orb;
+    if (%this.orbIndex $= "")
+    {
+        %this.orbIndex = 0;
+    }
+    %this.showCourseDetails();
+    commandToServer('setOrb', %this.orbIndex);
+    %this.showOrbDetails();
+}
+
+function lobbyGui::hide(%this)
+{
+    Canvas.popDialog();
+    %this.hideControls();
+    lobbyBackground.animateAlpha(0, 0, $pref::Interface::fadeTime);
+}
+
+function lobbyGui::showControls(%this)
+{
+    lobbyCourseWindow.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+    %this.finalScoresVisible = 0;
+    if (%this.showFinalScores)
+    {
+        lobbyOrbWindow.setAlpha(0);
+        lobbyMenuWindow.setAlpha(0);
+        lobbyStartWindow.setAlpha(0);
+        lobbyPlayerWindow.setAlpha(0);
+        lobbyChatWindow.setAlpha(0);
+        lobbyMessages.setAlpha(0);
+        lobbyDemoBitmap.setAlpha(0);
+        lobbyNextCourseButton.visible = 0;
+        lobbyPreviousCourseButton.visible = 0;
+        lobbyRoundsIncButton.visible = 0;
+        lobbyRoundsDecButton.visible = 0;
+        lobbyTimeLimitIncButton.visible = 0;
+        lobbyTimeLimitDecButton.visible = 0;
+        lobbyOrbView.visible = 0;
+        finalScoresDlg.schedule($pref::Interface::fadeTime, show);
+        %this.showFinalScores = 0;
+        %this.finalScoresVisible = 1;
+        return;
+    }
+    if (!isProductRegistered() && isFreePlayExpired())
+    {
+        lobbyQuitDlg.schedule(250, startMain);
+        freePlayExpiredDlg.command = "mainMenuDlg.schedule(150, show);";
+        mainMenuGui.startingDlg = freePlayExpiredDlg;
+        return;
+    }
+    if (playerList_isLocalPlayerTheHost())
+    {
+        lobbyNextCourseButton.visible = 1;
+        lobbyPreviousCourseButton.visible = 1;
+        lobbyRoundsIncButton.visible = 1;
+        lobbyRoundsDecButton.visible = 1;
+        lobbyTimeLimitIncButton.visible = 1;
+        lobbyTimeLimitDecButton.visible = 1;
+    }
+    lobbyPlayerWindow.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+    if (!$pref::Game::parentalFilter)
+    {
+        %this.enableChat(1);
+    }
+    else
+    {
+        %this.enableChat(0);
+    }
+    if (!%this.retailServer)
+    {
+        lobbyDemoBitmap.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+    }
+    lobbyOrbWindow.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+    lobbyMenuWindow.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+    if (!%this.retailServer)
+    {
+        lobbyNotAvailableInDemo.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+    }
+    lobbyStartWindow.setAlpha(0);
+    if (playerList_isLocalPlayerTheHost())
+    {
+        lobbyStartWindow.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+    }
+    lobbyOrbView.schedule($pref::Interface::dialogFadeTime, setVisible, 1);
+}
+
+function lobbyGui::hideControls(%this)
+{
+    lobbyCourseWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyOrbWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyMenuWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyStartWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyPlayerWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyChatWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyMessages.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyDemoBitmap.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyNotAvailableInDemo.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    lobbyOrbView.setVisible(0);
+}
+
+function lobbyGui::enableChat(%this, %enabled)
+{
+    lobbyChatWindow.setVisible(%enabled);
+    lobbyMessages.setVisible(%enabled);
+    if (%enabled)
+    {
+        lobbyChatWindow.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+        lobbyMessages.animateAlpha(1, 100, $pref::Interface::dialogFadeTime);
+        lobbyChatEdit.makeFirstResponder(1);
+    }
+    else
+    {
+        lobbyChatWindow.setAlpha(0);
+        lobbyMessages.setAlpha(0);
+    }
+}
+
+function lobbyGui::onWake(%this)
+{
+    lobbyMap.push();
+}
+
+function lobbyGui::onSleep(%this)
+{
+    lobbyMap.pop();
+}
+
+function lobbyGui::onResize(%this)
+{
+    lobbyPlayerList.updateSize();
+}
+
+function lobbyGui::onMenu(%this)
+{
+    lobbyMenuWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    if (playerList_isLocalPlayerTheHost())
+    {
+        lobbyStartWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    }
+    lobbyQuitDlg.show();
+}
+
+function lobbyGui::onBack(%this)
+{
+    %this.hide(1);
+    loadingGui.setBackgroundBitmap();
+    %this.schedule($pref::Interface::dialogFadeTime + 50, onBack2);
+}
+
+function lobbyGui::onBack2(%this)
+{
+    schedule(350, 0, loadMainMenu, 1);
+}
+
+function lobbyGui::onStart(%this)
+{
+    %index = courseList_find(%this.courseIndex);
+    if (!$Client::course[%index].demo && !%this.retailServer)
+    {
+        alertWindow.setText("Course Not Available");
+        alertDlg.setMessage("This course is not available\non demo servers.");
+        alertDlg.command = "";
+        alertDlg.show();
+        return;
+    }
+    if ($nbrPlayers == 1 && $pref::Player::addBotzQuestion)
+    {
+        %this.askBotQuestion = 0;
+        questionWindow.setText("Start Match");
+        questionDlg.setMessage("Would you like to add Botz\nto compete against?\n\nNote: You can also add Botz\nlater from the Lobby menu.");
+        questionDlg.noCommand = "lobbyGui.onStart2();";
+        questionDlg.yesCommand = "botzDlg.show();";
+        questionDlg.schedule(150, show);
+        $pref::Player::addBotzQuestion = 0;
+    }
+    else if (playerList_areAllPlayersReady())
+    {
+        %this.onStart2();
+    }
+    else
+    {
+        questionWindow.setText("Start Match");
+        questionDlg.setMessage("Not all players are ready.\nDo you want to start anyway?");
+        questionDlg.noCommand = "";
+        questionDlg.yesCommand = "lobbyGui.onStart2();";
+        questionDlg.schedule(150, show);
+    }
+}
+
+function lobbyGui::onStart2(%this)
+{
+    %this.hideControls();
+    loadingGui.backCommand = backToLobby;
+    %index = courseList_find(%this.courseIndex);
+    schedule(250, 0, loadCourse, %index, %this.nbrRounds, %this.timeLimit);
+}
+
+function lobbyGui::onNextCourse(%this)
+{
+    %this.courseIndex++;
+    if (%this.courseIndex > $Client::nbrCourses - 1)
+    {
+        %this.courseIndex = 0;
+    }
+    $pref::Lobby::courseIndex = %this.courseIndex;
+    %this.showCourseDetails();
+    commandToServer('setCourse', %this.courseIndex);
+}
+
+function lobbyGui::onPreviousCourse(%this)
+{
+    %this.courseIndex--;
+    if (%this.courseIndex < 0)
+    {
+        %this.courseIndex = $Client::nbrCourses - 1;
+    }
+    $pref::Lobby::courseIndex = %this.courseIndex;
+    %this.showCourseDetails();
+    commandToServer('setCourse', %this.courseIndex);
+}
+
+function lobbyGui::onlyAvailableInRegisteredVersion()
+{
+    alertWindow.setText("Feature Not Available");
+    alertDlg.setMessage("Changing match settings is not\nallowed on demo servers.");
+    alertDlg.command = "";
+    alertDlg.show();
+}
+
+function lobbyGui::onIncRounds(%this)
+{
+    if (%this.retailServer)
+    {
+        %this.nbrRounds++;
+        %this.showRoundDetails();
+        commandToServer('setNbrRounds', %this.nbrRounds);
+    }
+    else
+    {
+        %this.onlyAvailableInRegisteredVersion();
+    }
+}
+
+function lobbyGui::onDecRounds(%this)
+{
+    if (%this.retailServer)
+    {
+        if (%this.nbrRounds == 1)
+        {
+            return;
+        }
+        %this.nbrRounds--;
+        %this.showRoundDetails();
+        commandToServer('setNbrRounds', %this.nbrRounds);
+    }
+    else
+    {
+        %this.onlyAvailableInRegisteredVersion();
+    }
+}
+
+function lobbyGui::onIncTimeLimit(%this)
+{
+    if (%this.retailServer)
+    {
+        %this.timeLimit++;
+        %this.showTimeLimitDetails();
+        commandToServer('setTimeLimit', %this.timeLimit);
+    }
+    else
+    {
+        %this.onlyAvailableInRegisteredVersion();
+    }
+}
+
+function lobbyGui::onDecTimeLimit(%this)
+{
+    if (%this.retailServer)
+    {
+        if (%this.timeLimit == 0)
+        {
+            return;
+        }
+        %this.timeLimit--;
+        %this.showTimeLimitDetails();
+        commandToServer('setTimeLimit', %this.timeLimit);
+    }
+    else
+    {
+        %this.onlyAvailableInRegisteredVersion();
+    }
+}
+
+function lobbyGui::OnNextOrb(%this)
+{
+    %maxOrbs = getMaxOrbs();
+    if (!%this.retailServer)
+    {
+        %maxOrbs = 10;
+    }
+    %this.orbIndex++;
+    if (%this.orbIndex > %maxOrbs - 1)
+    {
+        %this.orbIndex = 0;
+    }
+    $pref::Player::orb = %this.orbIndex;
+    %this.showOrbDetails();
+    commandToServer('setOrb', %this.orbIndex);
+}
+
+function lobbyGui::OnPreviousOrb(%this)
+{
+    %maxOrbs = getMaxOrbs();
+    if (!%this.retailServer)
+    {
+        %maxOrbs = 10;
+    }
+    %this.orbIndex--;
+    if (%this.orbIndex < 0)
+    {
+        %this.orbIndex = %maxOrbs - 1;
+    }
+    $pref::Player::orb = %this.orbIndex;
+    %this.showOrbDetails();
+    commandToServer('setOrb', %this.orbIndex);
+}
+
+function lobbyGui::clientJoin(%this, %unused1, %unused2, %clientId, %unused4, %isHost, %unused6, %unused7, %unused8, %local)
+{
+    lobbyPlayerList.update();
+    if (%local)
+    {
+        if (%isHost)
+        {
+            lobbyNextCourseButton.visible = 1;
+            lobbyPreviousCourseButton.visible = 1;
+            lobbyRoundsIncButton.visible = 1;
+            lobbyRoundsDecButton.visible = 1;
+            lobbyTimeLimitIncButton.visible = 1;
+            lobbyTimeLimitDecButton.visible = 1;
+        }
+        else
+        {
+            lobbyNextCourseButton.visible = 0;
+            lobbyPreviousCourseButton.visible = 0;
+            lobbyRoundsIncButton.visible = 0;
+            lobbyRoundsDecButton.visible = 0;
+            lobbyTimeLimitIncButton.visible = 0;
+            lobbyTimeLimitDecButton.visible = 0;
+        }
+    }
+}
+
+function lobbyGui::clientDrop(%this)
+{
+    lobbyPlayerList.update();
+}
+
+function lobbyGui::showCourseDetails(%this)
+{
+    %courseIndex = courseList_find(%this.courseIndex);
+    if (%courseIndex == -1)
+    {
+        lobbyCourseNameLabel.setText("");
+        lobbyCourseSizeLabel.setText("");
+        lobbyBackground.setBitmap("");
+        return;
+    }
+    %course = $Client::course[%courseIndex];
+    lobbyCourseNameLabel.setText(%course.name);
+    lobbyCourseSizeLabel.setText(%course.size);
+    lobbyBackground.setBitmap(%course.image);
+    lobbyNotAvailableInDemo.visible = !%course.demo && !%this.retailServer;
+    if (!%this.retailServer && %this.orbIndex > 9)
+    {
+        %this.orbIndex = 0;
+        $pref::Player::orb = %this.orbIndex;
+    }
+}
+
+function lobbyGui::showRoundDetails(%this)
+{
+    lobbyRoundsLabel.setText(%this.nbrRounds);
+}
+
+function lobbyGui::showTimeLimitDetails(%this)
+{
+    if (%this.timeLimit == 0)
+    {
+        lobbyTimeLimitLabel.setText("None");
+    }
+    else if (%this.timeLimit == 1)
+    {
+        lobbyTimeLimitLabel.setText("1 min");
+    }
+    else
+    {
+        lobbyTimeLimitLabel.setText(%this.timeLimit @ " mins");
+    }
+}
+
+function lobbyGui::showOrbDetails(%this)
+{
+    lobbyOrbView.load("fps/data/shapes/ball/" @ $Client::orbFile[%this.orbIndex]);
+    lobbyOrbView.setCameraDistance(3.1);
+    lobbyOrbNameText.setText($Client::orbName[%this.orbIndex]);
+}
+
+function lobbyGui::setHost(%this, %isHost)
+{
+    if (%isHost)
+    {
+        lobbyNextCourseButton.visible = 1;
+        lobbyPreviousCourseButton.visible = 1;
+    }
+    else
+    {
+        lobbyNextCourseButton.visible = 0;
+        lobbyPreviousCourseButton.visible = 0;
+    }
+    lobbyRoundsIncButton.visible = %isHost;
+    lobbyRoundsDecButton.visible = %isHost;
+    lobbyTimeLimitIncButton.visible = %isHost;
+    lobbyTimeLimitDecButton.visible = %isHost;
+    lobbyStartWindow.setAlpha(%isHost);
+}
+
+function showLobbyQuitDlg(%pressed)
+{
+    if (%pressed)
+    {
+        lobbyGui.onMenu();
+    }
+}
+
+function lobbyPlayerList::update(%this)
+{
+    %this.clear();
+    for (%i = 0; %i < $nbrPlayers; %i++)
+    {
+        %rankStr = "";
+        %rank = 1000000;
+        if ($playerRank[%i] > 0)
+        {
+            %rankStr = $playerRank[%i];
+            %rank = $playerRank[%i];
+        }
+        if ($pref::Game::parentalFilter && !$playerIsLocal[%i])
+        {
+            %nameText = "Player " @ %i + 1;
+        }
+        else
+        {
+            %nameText = $playerName[%i];
+        }
+        lobbyPlayerList.addRow(%i, " " TAB %nameText TAB %rankStr TAB %rank);
+    }
+    %this.sortNumerical(3);
+    %this.updateImages();
+    %this.updateSize();
+}
+
+function lobbyPlayerList::updateSize(%this)
+{
+    %x = getWord(lobbyPlayerWindow.getPosition(), 0);
+    %y = getWord(lobbyPlayerWindow.getPosition(), 1);
+    %w = getWord(lobbyPlayerWindow.getExtent(), 0);
+    %newHeight = 82 + ($nbrPlayers * 21);
+    if (%newHeight < getWord(lobbyPlayerWindow.minExtent, 1))
+    {
+        %newHeight = getWord(lobbyPlayerWindow.minExtent, 1);
+    }
+    %maxHeight = getWord($pref::Video::resolution, 1) - getWord(lobbyMenuWindow.getExtent(), 1) - 15 - %y;
+    if (%newHeight > %maxHeight)
+    {
+        %newHeight = %maxHeight;
+        lobbyPlayerScroll.setVScroll("alwaysOn");
+    }
+    else
+    {
+        lobbyPlayerScroll.setVScroll("alwaysOff");
+    }
+    lobbyPlayerWindow.animateExtent(%w, %newHeight, 0, 0, 1);
+}
+
+function lobbyPlayerList::updateImages(%this)
+{
+    %this.clearImages();
+    %count = %this.rowCount();
+    for (%i = 0; %i < %this.rowCount(); %i++)
+    {
+        %index = %this.getRowId(%i);
+        %y = %i * 20;
+        if ($playerIsHost[%index])
+        {
+            %bitmap = "host.png";
+        }
+        else if ($playerIsBot[%index])
+        {
+            %bitmap = "bot.png";
+        }
+        else if ($playerReadyStatus[%index])
+        {
+            %bitmap = "ready.png";
+        }
+        else
+        {
+            %bitmap = "notReady.png";
+        }
+        %statusBitmap =         new GuiBitmapCtrl()
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "fps/client/ui/orbz/icons/" @ %bitmap;
+            extent = "16 16";
+            position = "0 " @ %y + 2;
+            command = "lobbyPlayerList.onStatus(" @ %i @ ", " @ %index @ ");";
+            Player = %index;
+            alpha = %this.getAlpha();
+            visible = %this.isVisible();
+        };;
+        %this.add(%statusBitmap);
+    }
+}
+
+function lobbyPlayerList::clearImages(%this)
+{
+    %count = %this.getCount();
+    %j = 0;
+    for (%i = 0; %i < %count; %i++)
+    {
+        %ctrl = %this.getObject(%j);
+        if (%ctrl.bitmap !$= "")
+        {
+            %this.remove(%ctrl);
+            %ctrl.delete();
+        }
+        else
+        {
+            %j++;
+        }
+    }
+}
+
+function lobbyPlayerList::onStatus(%this, %row, %player)
+{
+    %this.setSelectedRow(%row);
+    if ($playerIsHost[%player])
+    {
+        return;
+    }
+    if ($playerIsLocal[%player])
+    {
+        commandToServer('togglePlayerReadyStatus');
+    }
+}
+
+function lobbyPlayerList::updateReadyStatus(%this, %clientId)
+{
+    %playerIndex = playerList_findById(%clientId);
+    for (%i = 0; %i < %this.getCount(); %i++)
+    {
+        %ctrl = %this.getObject(%i);
+        if (%ctrl.Player == %playerIndex)
+        {
+            if ($playerIsHost[%playerIndex])
+            {
+                %bitmap = "host.png";
+            }
+            else if ($playerReadyStatus[%playerIndex])
+            {
+                %bitmap = "ready.png";
+            }
+            else
+            {
+                %bitmap = "notReady.png";
+            }
+            %ctrl.setBitmap("fps/client/ui/orbz/icons/" @ %bitmap);
+            return;
+        }
+    }
+}
+
+function lobbyPlayerList::onKick(%this)
+{
+    commandToServer('kickClient', $playerId[%this.getSelectedId()]);
+}
+
+function lobbyChatEdit::eval(%this)
+{
+    %text = trim(%this.getValue());
+    if (%text !$= "")
+    {
+        commandToServer('messageSent', %text);
+        %this.setValue("");
+    }
+}
+
+function lobbyMessages::addMessage(%this, %message)
+{
+    if (Canvas.getContent() != lobbyGui.getId())
+    {
+        return;
+    }
+    messageScroll_addMessage(%this, %message);
+}
+
+addMessageCallback('MsgClientSetCourse', lobbyClientSetCourse);
+addMessageCallback('MsgClientSetNbrRounds', lobbyClientSetNbrRounds);
+addMessageCallback('MsgClientSetTimeLimit', lobbyClientSetTimeLimit);
+addMessageCallback('MsgClientAskKick', lobbyClientAskKick);
+
+function lobbyClientSetCourse(%unused0, %unused1, %courseIndex)
+{
+    lobbyGui.courseIndex = %courseIndex;
+    lobbyGui.showCourseDetails();
+}
+
+function lobbyClientSetNbrRounds(%unused0, %unused1, %nbrRounds)
+{
+    lobbyGui.nbrRounds = %nbrRounds;
+    lobbyGui.showRoundDetails();
+}
+
+function lobbyClientSetTimeLimit(%unused0, %unused1, %timeLimit)
+{
+    lobbyGui.timeLimit = %timeLimit;
+    lobbyGui.showTimeLimitDetails();
+}
+
+function lobbyGui::clientReadyStatus(%this, %clientId, %unused)
+{
+    lobbyPlayerList.updateReadyStatus(%clientId);
+}
+
+function lobbyClientAskKick(%unused0, %unused1, %kickClient)
+{
+    %player = playerList_findById(%kickClient);
+    questionWindow.setText("Kick Player");
+    questionDlg.setMessage("Are you sure you want to kick\n" @ $playerName[%player] @ "\nout of the lobby?");
+    questionDlg.noCommand = "";
+    questionDlg.yesCommand = "commandToServer('DoKick', " @ $playerId[%player] @ ");";
+    questionDlg.schedule(150, show);
+}
+
+function lobbyClientOnBan(%player)
+{
+    questionWindow.setText("Ban Player");
+    questionDlg.setMessage("Do you want to ban\n" @ $playerName[%player] @ "\nfrom your lobby forever?");
+    questionDlg.noCommand = "commandToServer('DoKick', " @ $playerId[%player] @ ");";
+    questionDlg.yesCommand = "commandToServer('DoBan', " @ $playerId[%player] @ ");";
+    questionDlg.schedule(150, show);
+}

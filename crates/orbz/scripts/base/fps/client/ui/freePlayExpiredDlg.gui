@@ -1,0 +1,69 @@
+new GuiControl(freePlayExpiredDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(freePlayExpiredWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "360 150";
+        minExtent = "360 150";
+        text = "Why Buy?";
+        canMove = "1";
+        new GuiMLTextCtrl(freePlayExpiredText)
+        {
+            profile = "orbzTextProfile";
+            hAlign = "width";
+            hAlignPadding = "30";
+            position = "30 60";
+            lineSpacing = "2";
+            allowColorChars = "0";
+            maxChars = "-1";
+            lineCount = "0";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "freePlayExpiredDlg.onOK();";
+            text = "Ok";
+            accelerator = "escape";
+        };
+    };
+};
+
+function freePlayExpiredDlg::show(%this)
+{
+    %this.setMessage("You have used all the free play\ntime allowed in the unregistered\nversion of Orbz.\n\nWe hope you have enjoyed the\ngame and will consider\npurchasing it by pressing the\n'Buy Now' button in the lower\nright corner of the screen.");
+    Canvas.pushDialog(%this);
+    %x = getWord(freePlayExpiredWindow.getPosition(), 0);
+    %w = getWord(freePlayExpiredWindow.getExtent(), 0);
+    %h = getWord(freePlayExpiredWindow.minExtent, 1) + (freePlayExpiredText.lineCount * 22);
+    %y = (getWord($pref::Video::resolution, 1) - %h) / 2;
+    freePlayExpiredWindow.resize(%x, %y, %w, %h);
+    freePlayExpiredWindow.setAlpha(0);
+    freePlayExpiredWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function freePlayExpiredDlg::hide(%this)
+{
+    freePlayExpiredWindow.setAlpha(1);
+    freePlayExpiredWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function freePlayExpiredDlg::onOK(%this)
+{
+    %this.hide();
+    eval(%this.command);
+}
+
+function freePlayExpiredDlg::setMessage(%this, %msg)
+{
+    freePlayExpiredText.lineCount = getRecordCount(%msg);
+    freePlayExpiredText.setText("<just:center>" @ %msg);
+}

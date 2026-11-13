@@ -1,0 +1,151 @@
+new GuiControl(mainMenuGui)
+{
+    profile = "orbzContentProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiBitmapCtrl(mainMenuBackground)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./orbz/courses/bootcamp.jpg";
+        hAlign = "width";
+        vAlign = "height";
+        new GuiBitmapCtrl(mainMenuLogo)
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/logo.png";
+            hAlign = "center";
+            position = "0 0";
+            extent = "374 150";
+        };
+        new GuiBitmapCtrl(mainMenuCompanyLogo)
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/21-6.png";
+            hAlign = "center";
+            vAlign = "bottom";
+            position = "0 0";
+            extent = "300 150";
+        };
+        new GuiBitmapCtrl(mainMenuPublisherLogo)
+        {
+            profile = "GuiDefaultProfile";
+            bitmap = "./orbz/publisher.png";
+            position = "0 0";
+            vAlign = "bottom";
+            extent = "300 150";
+        };
+        new GuiTextCtrl(mainMenuTipText)
+        {
+            profile = "orbzLobbyMessageProfile";
+            vAlign = "bottom";
+            hAlign = "width";
+            text = "";
+            visible = "0";
+        };
+        new GuiTextCtrl(mainMenuVersionText)
+        {
+            profile = "orbzSmallerTextProfile";
+            hAlign = "right";
+            hAlignPadding = "5";
+            vAlign = "bottom";
+            text = "v" @ getVersionString();
+        };
+    };
+};
+
+function mainMenuGui::show(%this)
+{
+    alxSetChannelVolume($SimAudioType, 0);
+    startMusic("MenuMusic");
+    mainMenuVersionText.setVisible(getVersionNumber() != 100);
+    Canvas.setContent(%this);
+    mainMenuBackground.setAlpha(0);
+    mainMenuBackground.animateAlpha(1, 0, $pref::Interface::fadeTime);
+    if (%this.startingDlg !$= "")
+    {
+        %this.startingDlg.schedule($pref::Interface::fadeTime + 100, show);
+    }
+    else
+    {
+        alertWindow.setText("Version Check");
+        alertDlg.setMessage("Checking for a new version\nof Orbz, please wait...");
+        alertButton.setText("Cancel");
+        alertDlg.command = "MainMenuGui.abortVersionCheck();";
+        %this.versionCheckSchedule = alertDlg.schedule(2000, show);
+    }
+    buyNowGui.schedule($pref::Interface::fadeTime + 100, show);
+}
+
+function mainMenuGui::hide(%this)
+{
+    mainMenuBackground.setAlpha(1);
+    mainMenuBackground.animateAlpha(0, 0, $pref::Interface::fadeTime);
+    buyNowGui.hide();
+}
+
+function mainMenuGui::onCheckVersionResponse(%this)
+{
+    cancel(%this.versionCheckSchedule);
+    %newVersionAvailable = getSection(rankServer.retValue, 0, "^");
+    %newVersion = getSection(rankServer.retValue, 1, "^");
+    %installUrl = getSection(rankServer.retValue, 2, "^");
+    %patchUrl = getSection(rankServer.retValue, 3, "^");
+    %msgId = getSection(rankServer.retValue, 4, "^");
+    %headerText = getSection(rankServer.retValue, 5, "^");
+    %msgText = getSection(rankServer.retValue, 6, "^");
+    if (%msgText !$= "")
+    {
+        %msgText = collapseEscape(%msgText);
+    }
+    if (%newVersion != -1)
+    {
+        $pref::playCountOffline = 0;
+        $pref::matchCountOnline = 0;
+        $pref::matchCountSolo = 0;
+        $pref::activated = 1;
+        $pref::Video::recorded = 1;
+    }
+    alertDlg.hide();
+    if (%msgId !$= "")
+    {
+        serverMessageDlg.msgId = %msgId;
+        serverMessageText.setText(%msgText);
+        serverMessageWindow.setText(%headerText);
+    }
+    if (%newVersionAvailable)
+    {
+        %this.installUrl = %installUrl;
+        questionWindow.setText("Online Update");
+        questionDlg.setMessage("Version " @ %newVersion @ " of Orbz\nis available for download.\n\nWould you like to download the\nnew version now?");
+        questionDlg.yesCommand = "mainMenuGui.downloadNewVersion();";
+        if (%msgId !$= "")
+        {
+            questionDlg.noCommand = "serverMessageDlg.schedule(150, show);";
+        }
+        else
+        {
+            questionDlg.noCommand = "mainMenuDlg.schedule(150, show);";
+        }
+        questionDlg.schedule(150, show);
+    }
+    else if (%msgId !$= "")
+    {
+        serverMessageDlg.schedule(150, show);
+    }
+    else
+    {
+        mainMenuDlg.schedule(150, show);
+    }
+}
+
+function mainMenuGui::abortVersionCheck(%this)
+{
+    rankServer.cancelRequest();
+    mainMenuDlg.schedule(150, show);
+}
+
+function mainMenuGui::downloadNewVersion(%this)
+{
+    gotoWebPage(%this.installUrl);
+    schedule(2000, 0, quit);
+}

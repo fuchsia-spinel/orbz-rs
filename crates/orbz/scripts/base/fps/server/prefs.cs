@@ -1,0 +1,13 @@
+$Pref::Server::BanTime = 1800;
+$Pref::Server::BotAutoLevel = 1;
+$Pref::Server::BotStartingLevel = 2;
+$Pref::Server::BotTauntFrequency = 10;
+$Pref::Server::ConnectionError = "You do not have the correct version\nof Orbz to connect to this server.";
+$Pref::Server::DisplayOnMaster = "Always";
+$Pref::Server::FloodProtectionEnabled = 1;
+$Pref::Server::KickBanTime = 300;
+$Pref::Server::MaxChatLen = 120;
+$Pref::Server::MaxPlayers = 10;
+$Pref::Server::Name = "Orbz Server";
+$Pref::Server::Port = 28000;
+$Pref::Server::RegionMask = 2;

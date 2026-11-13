@@ -1,0 +1,162 @@
+new GuiControl(mainMenuDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(mainMenuWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "250 425";
+        text = "Main Menu";
+        canMove = "1";
+        new GuiAnimatedButtonCtrl(mainMenuPracticeButton)
+        {
+            position = "0 55";
+            hAlign = "center";
+            profile = "soloButtonProfile";
+            command = "mainMenuDlg.onSolo();";
+            tip = "Test your skills in series of Orbz challenges.";
+        };
+        new GuiAnimatedButtonCtrl(mainMenuOnlineButton)
+        {
+            position = "0 115";
+            hAlign = "center";
+            profile = "onlineButtonProfile";
+            command = "mainMenuDlg.onPlay();";
+            tip = "Practice or compete against players over the Internet.";
+        };
+        new GuiAnimatedButtonCtrl(mainMenuOptionsButton)
+        {
+            position = "0 175";
+            hAlign = "center";
+            profile = "optionsButtonProfile";
+            command = "mainMenuDlg.onOptions();";
+            tip = "All of the game options are available here.";
+        };
+        new GuiAnimatedButtonCtrl(mainMenuHelpButton)
+        {
+            position = "0 235";
+            hAlign = "center";
+            profile = "helpButtonProfile";
+            command = "mainMenuDlg.onHelp();";
+            tip = "Having trouble? Look here first.";
+        };
+        new GuiAnimatedButtonCtrl(mainMenuCreditsButton)
+        {
+            position = "0 295";
+            hAlign = "center";
+            profile = "creditsButtonProfile";
+            command = "mainMenuDlg.onCredits();";
+            tip = "Learn about who's responsible for Orbz.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "mainMenuDlg.onQuit();";
+            text = "Quit";
+        };
+    };
+};
+
+new ActionMap(mainMenuMap);
+mainMenuMap.bind(keyboard, space, startDemo);
+
+function mainMenuDlg::show(%this)
+{
+    mainMenuWindow.setAlpha(0);
+    Canvas.pushDialog(%this);
+    mainMenuWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+    mainMenuMap.push();
+    %this.startDemoTimer();
+}
+
+function mainMenuDlg::hide(%this)
+{
+    cancel(%this.demoTimer);
+    %this.demoTimer = "";
+    mainMenuMap.pop();
+    mainMenuWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::dialogFadeTime + 10, popDialog, %this);
+}
+
+function mainMenuDlg::startDemoTimer(%this)
+{
+    %this.demoTimer = schedule(30000, 0, startDemo, 1);
+}
+
+function mainMenuDlg::onSolo(%this)
+{
+    %this.hide();
+    loginDlg.nextDlg = soloDlg;
+    loginDlg.schedule($pref::Interface::dialogFadeTime + 50, show);
+}
+
+function mainMenuDlg::onPlay(%this)
+{
+    %this.hide();
+    loginDlg.nextDlg = playMenuDlg;
+    loginDlg.schedule($pref::Interface::dialogFadeTime + 50, show);
+}
+
+function mainMenuDlg::onOptions(%this)
+{
+    %this.hide();
+    optionsDlg.lastDlg = %this;
+    optionsDlg.schedule(150, show);
+}
+
+function mainMenuDlg::onHelp(%this)
+{
+    HelpDlg.closeCommand = "wakeUpMainMenu();";
+    HelpDlg.toggle();
+}
+
+function mainMenuDlg::onCredits(%this)
+{
+    HelpDlg.startingPage = 10;
+    HelpDlg.closeCommand = "wakeUpMainMenu();";
+    HelpDlg.toggle();
+}
+
+function mainMenuDlg::onQuit(%this)
+{
+    %this.hide();
+    questionWindow.setText("Quit Game");
+    questionDlg.setMessage("Are you sure you want to\nquit the game?");
+    questionDlg.noCommand = "mainMenuDlg.schedule(150, show);";
+    questionDlg.yesCommand = "mainMenuDlg.onQuit2();";
+    questionDlg.schedule(150, show);
+}
+
+function mainMenuDlg::onQuit2(%this)
+{
+    fadeMusic();
+    mainMenuGui.hide();
+    if (!isProductRegistered() && isExitGuiSupported())
+    {
+        exitGui.schedule($pref::Interface::fadeTime, show);
+    }
+    else
+    {
+        schedule($pref::Interface::fadeTime, 0, Quit);
+    }
+}
+
+function startDemo(%val)
+{
+    if (!%val)
+    {
+        return;
+    }
+    cancel(mainMenuDlg.demoTimer);
+    mainMenuGui.startingDlg = mainMenuDlg;
+    mainMenuDlg.hide();
+    mainMenuGui.schedule(50, hide);
+    loadingGui.fadeIn = 1;
+    schedule($pref::Interface::fadeTime + 100, 0, startAutoPlayMode);
+}

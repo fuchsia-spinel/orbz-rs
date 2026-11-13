@@ -1,0 +1,746 @@
+new GuiControl(soloDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(soloWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "620 474";
+        text = "Solo Menu";
+        canMove = "1";
+        new GuiTextCtrl(soloChallengeName)
+        {
+            profile = "orbzLeaderNameProfile";
+            hAlign = "width";
+            position = "0 40";
+            text = "Challenge #1";
+        };
+        new GuiBitmapCtrl(soloHighScoreMedal1)
+        {
+            profile = "GuiDefaultProfile";
+            hAlign = "center";
+            hAlignPadding = "-100";
+            position = "0 82";
+            extent = "32 32";
+            bitmap = "fps/client/ui/orbz/icons/goldMedalBig.png";
+        };
+        new GuiBitmapCtrl(soloHighScoreMedal2)
+        {
+            profile = "GuiDefaultProfile";
+            hAlign = "center";
+            hAlignPadding = "100";
+            position = "0 82";
+            extent = "32 32";
+            bitmap = "fps/client/ui/orbz/icons/goldMedalBig.png";
+        };
+        new GuiTextCtrl(soloHighScore)
+        {
+            profile = "orbzHighScoreProfile";
+            hAlign = "width";
+            position = "0 84";
+            text = "14,567 points";
+        };
+        new GuiAnimatedButtonCtrl(soloPrevButton)
+        {
+            profile = "orbzLeftArrowButtonProfile";
+            position = "0 44";
+            hAlign = "center";
+            hAlignPadding = "-160";
+            command = "soloDlg.onPrev();";
+        };
+        new GuiAnimatedButtonCtrl(soloNextButton)
+        {
+            profile = "orbzRightArrowButtonProfile";
+            position = "0 44";
+            hAlign = "center";
+            hAlignPadding = "160";
+            command = "soloDlg.onNext();";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 130";
+            extent = "270 234";
+            new GuiTextCtrl(soloCourseName)
+            {
+                profile = "orbzCenteredTextProfile";
+                hAlign = "width";
+                position = "0 7";
+            };
+            new GuiBitmapCtrl(soloCourseImage)
+            {
+                profile = "GuiDefaultProfile";
+                position = "10 10";
+                extent = "250 188";
+                vAlign = "bottom";
+                vAlignPadding = "10";
+            };
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "320 130";
+            extent = "270 234";
+            new GuiMLTextCtrl(soloChallengeDesc)
+            {
+                profile = "orbzTextProfile";
+                hAlign = "width";
+                hAlignPadding = "10";
+                position = "10 10";
+                lineSpacing = "2";
+                allowColorChars = "0";
+                maxChars = "-1";
+                lineCount = "0";
+            };
+            new GuiMLTextCtrl(localScores)
+            {
+                profile = "orbzTextProfile";
+                hAlign = "width";
+                hAlignPadding = "30";
+                position = "10 10";
+                lineSpacing = "2";
+                allowColorChars = "0";
+                maxChars = "-1";
+                lineCount = "0";
+            };
+            new GuiMLTextCtrl(globalScores)
+            {
+                profile = "orbzTextProfile";
+                hAlign = "width";
+                hAlignPadding = "30";
+                position = "10 10";
+                lineSpacing = "2";
+                allowColorChars = "0";
+                maxChars = "-1";
+                lineCount = "0";
+            };
+        };
+        new GuiControl(soloPanelOverlay)
+        {
+            profile = "GuiDefaultProfile";
+            position = "320 130";
+            extent = "270 234";
+        };
+        new GuiTextCtrl(soloHintText)
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            hAlign = "width";
+            vAlign = "bottom";
+            vAlignPadding = "80";
+            text = "Score a Bronze Medal or better to unlock the next challenge.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "soloDlg.onBack();";
+            text = "Close";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "soloDlg.onOrb();";
+            text = "Orb";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "soloDlg.onStart();";
+            text = "Start";
+            accelerator = "return";
+        };
+    };
+};
+
+function soloDlg::show(%this)
+{
+    $Client::tutorialMode = 0;
+    if ($recordDemo && $Client::challenge != -1)
+    {
+        stopDemoRecord();
+    }
+    %newMedalCount = countMedals();
+    if (%this.medalCount $= "")
+    {
+        %this.medalCount = %newMedalCount;
+    }
+    if (%this.medalCount != %newMedalCount && %newMedalCount == $Challenge::count)
+    {
+        alertWindow.setText("Solo Mode Completed!");
+        alertDlg.setMessage("Congratulations, you have\nearned a medal on every\nOrbz Challenge!\n\nCan you get a Gold Medal\non every challenge and\nunlock all 7 custom Orbs?");
+        alertDlg.command = "soloDlg.schedule(150, show);";
+        alertDlg.show();
+        %this.medalCount = %newMedalCount;
+        return;
+    }
+    %this.medalCount = %newMedalCount;
+    %newGoldCount = countGoldMedals();
+    if (%this.goldCount $= "")
+    {
+        %this.goldCount = %newGoldCount;
+    }
+    if (%this.goldCount != %newGoldCount && mMod(%newGoldCount, 5) == 0)
+    {
+        $pref::Player::orb = getMaxOrbs() - 1;
+        soloOrbDlg.unlock = 1;
+        soloOrbDlg.show();
+        %this.goldCount = %newGoldCount;
+        return;
+    }
+    if ($highScore::local::score[0, 0] $= "")
+    {
+        $highScore::local::score[0, 0] = 0;
+    }
+    if (%this.skipHighScoreRefresh $= "")
+    {
+        rankServer.postHighScore(0, 0, 0, 0, 0, getHighChallenge(), $pref::Player::highScoreRefreshDate, "soloDlg.onHighScores();");
+    }
+    %this.skipHighScoreRefresh = "";
+    if ($Challenge::unlockedNext)
+    {
+        $pref::Player::challenge++;
+        $Challenge::unlockedNext = 0;
+    }
+    soloPanelOverlay.setActive(1);
+    soloChallengeDesc.setVisible(1);
+    localScores.setVisible(1);
+    globalScores.setVisible(1);
+    Canvas.pushDialog(%this);
+    soloWindow.setAlpha(0);
+    soloWindow.animateAlpha(1, 1, $pref::Interface::dialogFadeTime);
+    %this.showChallengeDetails();
+}
+
+function soloDlg::hide(%this)
+{
+    if (soloChallengeDesc.getAlpha() < 1)
+    {
+        soloChallengeDesc.setVisible(0);
+    }
+    if (localScores.getAlpha() < 1)
+    {
+        localScores.setVisible(0);
+    }
+    if (globalScores.getAlpha() < 1)
+    {
+        globalScores.setVisible(0);
+    }
+    rankServer.cancelRequest();
+    cancel(%this.cycleSchedule);
+    soloWindow.setAlpha(1);
+    soloWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function soloDlg::showTutorialDetails(%this)
+{
+    $Client::challenge = -1;
+    $Client::challengeCourse = 0;
+    $Client::challengeDesc = "Follow the on-screen instructions and learn the basic controls and strategy of the game.";
+    $Client::challengeTip = "";
+    $Client::challengeBronze = 0;
+    $Client::challengeSilver = 0;
+    $Client::challengeGold = 0;
+    $Client::challengeHighScore = 0;
+    $Client::challengeRounds = 1;
+    $Client::challengeBots = 0;
+    $Client::challengeBotDifficulty = 0;
+    $Client::challengeTimeLimit = 0;
+    $Client::challengeCourseFileName = "fps/data/missions/tutorial.mis";
+    $Client::challengeCourseImage = "fps/client/ui/orbz/courses/bootCamp.jpg";
+    soloChallengeName.setText("Tutorial");
+    soloHighScore.setText("Learn how to play Orbz");
+    soloHintText.setText("Press the left and right arrow buttons to change challenges.");
+    %desc = "<font:Arial Rounded MT Bold:22>Overview<font:Arial Rounded MT Bold:18>\n";
+    %desc = %desc @ $Client::challengeDesc @ "\n\n";
+    %desc = %desc @ "<font:Arial Rounded MT Bold:16>";
+    %desc = %desc @ "Select an Orb to play with by pressing the 'Orb' button below.\n\n";
+    %desc = %desc @ "When you are ready to begin the tutorial, press the 'Start' button.";
+    soloChallengeDesc.setText(%desc);
+    soloHighScoreMedal1.setVisible(0);
+    soloHighScoreMedal2.setVisible(0);
+    soloCourseName.setText("Boot Camp");
+    soloCourseImage.setBitmap($Client::challengeCourseImage);
+    localScores.setText("");
+    globalScores.setText("");
+    %this.cyclePanel(1);
+}
+
+function soloDlg::showChallengeDetails(%this)
+{
+    %i = $pref::Player::challenge;
+    if (%i == -1)
+    {
+        %this.showTutorialDetails();
+        return;
+    }
+    $Client::challenge = %i;
+    $Client::challengeCourse = $Challenge::course[%i];
+    $Client::challengeBronze = $Challenge::bronzeMedal[%i];
+    $Client::challengeSilver = $Challenge::silverMedal[%i];
+    $Client::challengeGold = $Challenge::goldMedal[%i];
+    $Client::challengeTip = $Challenge::tip[%i];
+    $Client::challengeHighScore = $highScore::local::score[%i, 0];
+    $Client::challengeRounds = $Challenge::rounds[%i];
+    $Client::challengeBots = $Challenge::bots[%i];
+    $Client::challengeBotDifficulty = $Challenge::botDifficulty[%i];
+    $Client::challengeTimeLimit = $Challenge::timeLimit[%i];
+    %idx = courseList_find($Client::challengeCourse);
+    $Client::challengeCourseFileName = $Client::course[%idx].fileName;
+    $Client::challengeCourseImage = $Client::course[%idx].image;
+    soloChallengeName.setText("Challenge #" @ %i + 1);
+    if ($Challenge::awardType[%i] $= "seconds")
+    {
+        %type = "seconds";
+    }
+    else
+    {
+        %type = "points";
+    }
+    %hintText = "Score a Bronze Medal or better to unlock the next challenge.";
+    if ($highScore::local::score[%i, 0] $= "")
+    {
+        %highScoreStr = "Locked";
+        soloHighScoreMedal1.setVisible(0);
+        soloHighScoreMedal2.setVisible(0);
+    }
+    else if ($highScore::local::score[%i, 0] == 0)
+    {
+        %highScoreStr = "No High Score";
+        soloHighScoreMedal1.setVisible(0);
+        soloHighScoreMedal2.setVisible(0);
+    }
+    else
+    {
+        %highScoreStr = $highScore::local::score[%i, 0] @ " " @ %type;
+        if ($Challenge::awardType[%i] $= "points")
+        {
+            %bitmap = findMedalFromScore(%i, $highScore::local::score[%i, 0]);
+            if (%bitmap !$= "")
+            {
+                %bitmap = %bitmap @ "MedalBig.png";
+            }
+        }
+        else
+        {
+            %bitmap = findMedalFromTime(%i, $highScore::local::score[%i, 0]);
+            if (%bitmap !$= "")
+            {
+                %bitmap = %bitmap @ "MedalBig.png";
+            }
+        }
+        soloHighScoreMedal1.setVisible(%bitmap !$= "");
+        soloHighScoreMedal2.setVisible(%bitmap !$= "");
+        if (%bitmap !$= "")
+        {
+            soloHighScoreMedal1.setBitmap("fps/client/ui/orbz/icons/" @ %bitmap);
+            soloHighScoreMedal2.setBitmap("fps/client/ui/orbz/icons/" @ %bitmap);
+            if ($rankServerId)
+            {
+                %hintText = "Unlock a new Orb with every 5 gold medals scored!";
+            }
+            else
+            {
+                %hintText = "Enable online ranking when logging in to post a high score!";
+            }
+        }
+    }
+    if (%i + 1 == $Challenge::count)
+    {
+        if (%this.medalCount == $Challenge::count)
+        {
+            %hintText = "Congratulations, you have completed all challenges!";
+        }
+        else
+        {
+            %hintText = "Score a Bronze Medal or better to finish Solo Mode.";
+        }
+    }
+    soloHighScore.setText(%highScoreStr);
+    soloHintText.setText(%hintText);
+    if ($Challenge::botDifficulty[%i] == 1)
+    {
+        %diff = "easy";
+    }
+    else if ($Challenge::botDifficulty[%i] == 2)
+    {
+        %diff = "good";
+    }
+    else
+    {
+        %diff = "tough";
+    }
+    %timePlural = "";
+    if ($Challenge::timeLimit[%i] > 1)
+    {
+        %timePlural = "s";
+    }
+    if ($Challenge::bots[%i] > 0)
+    {
+        %botPlural = "";
+        if ($Challenge::bots[%i] > 1)
+        {
+            %botPlural = "s";
+        }
+        if ($Challenge::rounds[%i] > 1)
+        {
+            %cdesc = "Win a " @ $Challenge::rounds[%i] @ "-round match against " @ $Challenge::bots[%i] @ " " @ %diff @ " opponent" @ %botPlural @ ".";
+            if ($Challenge::timeLimit[%i] > 0)
+            {
+                %cdesc = %cdesc @ "  Each round will last " @ $Challenge::timeLimit[%i] @ " minute" @ %timePlural @ ".";
+            }
+            else
+            {
+                %cdesc = %cdesc @ "  Each round will end when all targets have been hit.";
+            }
+        }
+        else
+        {
+            %tl = "";
+            if ($Challenge::timeLimit[%i] > 0)
+            {
+                %tl = $Challenge::timeLimit[%i] @ "-minute ";
+            }
+            %cdesc = "Win a " @ %tl @ "match against " @ $Challenge::bots[%i] @ " " @ %diff @ " opponent" @ %botPlural;
+            if ($Challenge::timeLimit[%i] == 0)
+            {
+                %cdesc = %cdesc @ " with no time limit.";
+            }
+            else
+            {
+                %cdesc = %cdesc @ ".";
+            }
+        }
+    }
+    else if ($Challenge::rounds[%i] > 1)
+    {
+        %cdesc = "Score as many points as you can in " @ $Challenge::rounds[%i] @ " rounds.";
+        if ($Challenge::timeLimit[%i] > 0)
+        {
+            %cdesc = %cdesc @ "  Each round will last " @ $Challenge::timeLimit[%i] @ " minute" @ %timePlural @ ".";
+        }
+        else
+        {
+            %cdesc = %cdesc @ "  Each round will end when all targets have been hit.";
+        }
+    }
+    else if ($Challenge::timeLimit[%i] > 0)
+    {
+        %cdesc = "Score as many points as you can in " @ $Challenge::timeLimit[%i] @ " minute" @ %timePlural @ ".";
+    }
+    else
+    {
+        %cdesc = "Score as many points as possible by hitting every target.";
+    }
+    $Client::challengeDesc = %cdesc;
+    %desc = "<font:Arial Rounded MT Bold:22>Overview<font:Arial Rounded MT Bold:18>\n";
+    %desc = %desc @ $Client::challengeDesc @ "\n\n";
+    if ($Challenge::tip[%i] !$= "")
+    {
+        %desc = %desc @ "<font:Arial Rounded MT Bold:16>";
+        %desc = %desc @ "TIP: " @ $Challenge::tip[%i] @ "\n\n";
+    }
+    %desc = %desc @ "<font:Arial Rounded MT Bold:22>Medals<font:Arial Rounded MT Bold:18>\n";
+    %desc = %desc @ "<tab:100>";
+    %desc = %desc @ "<bitmap:fps/client/ui/orbz/icons/goldMedal.png>";
+    %desc = %desc @ "  Gold\t" @ $Challenge::goldMedal[%i] @ " " @ %type @ "\n";
+    %desc = %desc @ "<bitmap:fps/client/ui/orbz/icons/silverMedal.png>";
+    %desc = %desc @ "  Silver\t" @ $Challenge::silverMedal[%i] @ " " @ %type @ "\n";
+    %desc = %desc @ "<bitmap:fps/client/ui/orbz/icons/bronzMedal.png>";
+    %desc = %desc @ "  Bronze\t" @ $Challenge::bronzeMedal[%i] @ " " @ %type @ "\n";
+    soloChallengeDesc.setText(%desc);
+    for (%si = 0; $highScore::local::score[%i, %si] !$= "" && $highScore::local::score[%i, %si] != 0; %si++)
+    {
+        %bitmap = "";
+        if (%si == 0)
+        {
+            %loc = "<just:center><font:Arial Rounded MT Bold:22>    My Scores\n";
+            %loc = %loc @ "<just:left><font:Arial Rounded MT Bold:8>\n";
+            %loc = %loc @ "<font:Arial Rounded MT Bold:18><tab:10, 34,170>";
+        }
+        if ($Challenge::awardType[%i] $= "points")
+        {
+            %bitmap = findMedalFromScore(%i, $highScore::local::score[%i, %si]);
+            if (%bitmap !$= "")
+            {
+                %bitmap = %bitmap @ "Medal.png";
+            }
+        }
+        else
+        {
+            %bitmap = findMedalFromTime(%i, $highScore::local::score[%i, %si]);
+            if (%bitmap !$= "")
+            {
+                %bitmap = %bitmap @ "Medal.png";
+            }
+        }
+        %name = $highScore::local::name[%i, %si];
+        if ($pref::Game::parentalFilter)
+        {
+            if ($pref::Player::Name !$= %name)
+            {
+                %name = "#" @ %si + 1;
+            }
+        }
+        %loc = %loc @ "<just:left>";
+        if (%bitmap $= "BronzeMedal.png")
+        {
+            %bitmap = "BronzMedal.png";
+        }
+        if (%bitmap !$= "")
+        {
+            %loc = %loc @ "\t<bitmap:fps/client/ui/orbz/icons/" @ %bitmap @ ">";
+        }
+        %loc = %loc @ "\t";
+        %loc = %loc @ %name @ "\t";
+        %loc = %loc @ "<just:right>" @ $highScore::local::score[%i, %si] @ "\n";
+    }
+    localScores.setText(%loc);
+    %this.updateGlobalScores(%i);
+    %idx = courseList_find($Challenge::course[%i]);
+    soloCourseName.setText($Client::course[%idx].name);
+    soloCourseImage.setBitmap($Client::course[%idx].image);
+    %this.cyclePanel(1);
+}
+
+function soloDlg::showChallengePanel(%this, %reset)
+{
+    %this.hidePanels();
+    soloChallengeDesc.forceReflow();
+    if (%reset !$= "")
+    {
+        soloChallengeDesc.setAlpha(1);
+    }
+    else
+    {
+        soloChallengeDesc.animateAlpha(1, 0, 250);
+    }
+    %this.currentPanel = 0;
+}
+
+function soloDlg::showGlobalScoresPanel(%this)
+{
+    %this.hidePanels();
+    globalScores.forceReflow();
+    globalScores.animateAlpha(1, 0, 250);
+    %this.currentPanel = 1;
+}
+
+function soloDlg::showLocalScoresPanel(%this)
+{
+    %this.hidePanels();
+    localScores.forceReflow();
+    localScores.animateAlpha(1, 0, 250);
+    %this.currentPanel = 2;
+}
+
+function soloDlg::cyclePanel(%this, %reset)
+{
+    cancel(%this.cycleSchedule);
+    %globalScores = globalScores.getText() !$= "";
+    %localScores = localScores.getText() !$= "";
+    if (%reset !$= "")
+    {
+        %this.showChallengePanel(1);
+    }
+    else if (%this.currentPanel == 0)
+    {
+        if (%globalScores)
+        {
+            %this.showGlobalScoresPanel();
+        }
+        else if (%localScores)
+        {
+            %this.showLocalScoresPanel();
+        }
+    }
+    else if (%this.currentPanel == 1)
+    {
+        if (%localScores)
+        {
+            %this.showLocalScoresPanel();
+        }
+        else
+        {
+            %this.showChallengePanel();
+        }
+    }
+    else if (%this.currentPanel == 2)
+    {
+        %this.showChallengePanel();
+    }
+    %this.cycleSchedule = %this.schedule(5000, "cyclePanel");
+}
+
+function soloDlg::hidePanels(%this)
+{
+    soloChallengeDesc.setAlpha(0);
+    localScores.setAlpha(0);
+    globalScores.setAlpha(0);
+}
+
+function soloDlg::updateGlobalScores(%this, %challenge)
+{
+    for (%si = 0; !($highScore::global::score[%challenge, %si] $= "" || $highScore::global::score[%challenge, %si] == 0); %si++)
+    {
+        if (%si == 0)
+        {
+            %glo = "<just:center><font:Arial Rounded MT Bold:22>    High Scores\n";
+            %glo = %glo @ "<just:left><font:Arial Rounded MT Bold:8>\n";
+            %glo = %glo @ "<font:Arial Rounded MT Bold:18><tab:10, 34,170>";
+        }
+        if ($Challenge::awardType[%challenge] $= "points")
+        {
+            %bitmap = findMedalFromScore(%challenge, $highScore::global::score[%challenge, %si]);
+            if (%bitmap !$= "")
+            {
+                %bitmap = %bitmap @ "Medal.png";
+            }
+        }
+        else
+        {
+            %bitmap = findMedalFromTime(%challenge, $highScore::global:::score[%challenge, %si]);
+            if (%bitmap !$= "")
+            {
+                %bitmap = %bitmap @ "Medal.png";
+            }
+        }
+        %name = $highScore::global::name[%challenge, %si];
+        if ($pref::Game::parentalFilter)
+        {
+            if ($pref::Player::Name !$= %name)
+            {
+                %name = "#" @ %si + 1;
+            }
+        }
+        %glo = %glo @ "<just:left>";
+        if (%bitmap $= "BronzeMedal.png")
+        {
+            %bitmap = "BronzMedal.png";
+        }
+        if (%bitmap !$= "")
+        {
+            %glo = %glo @ "\t<bitmap:fps/client/ui/orbz/icons/" @ %bitmap @ ">";
+        }
+        %glo = %glo @ "\t";
+        %glo = %glo @ %name @ "\t";
+        %glo = %glo @ "<just:right>" @ $highScore::global::score[%challenge, %si] @ "\n";
+    }
+    globalScores.setText(%glo);
+}
+
+function soloDlg::onNext(%this)
+{
+    if ($pref::Player::challenge == $Challenge::count - 1)
+    {
+        return;
+    }
+    if (!$cheatMode && $highScore::local::score[$pref::Player::challenge + 1, 0] $= "")
+    {
+        return;
+    }
+    $pref::Player::challenge++;
+    soloDlg.showChallengeDetails();
+}
+
+function soloDlg::onPrev(%this)
+{
+    if ($pref::Player::challenge == -1)
+    {
+        return;
+    }
+    $pref::Player::challenge--;
+    soloDlg.showChallengeDetails();
+}
+
+function soloDlg::onStart(%this)
+{
+    if (!isProductRegistered() && isSoloLimitSupported() && $pref::Player::challenge > 9)
+    {
+        maxChallengesDlg.command = "soloDlg.schedule(150, show);";
+        %this.hide();
+        maxChallengesDlg.schedule(150, show);
+    }
+    else if (!isProductRegistered() && isFreePlayExpired())
+    {
+        %this.hide();
+        freePlayExpiredDlg.command = "soloDlg.schedule(150, show);";
+        freePlayExpiredDlg.schedule(150, show);
+    }
+    else
+    {
+        %this.schedule(100, hide);
+        mainMenuGui.hide();
+        mainMenuGui.startingDlg = %this;
+        %this.schedule($pref::Interface::fadeTime + 100, onStart2);
+    }
+}
+
+function soloDlg::onStart2(%this)
+{
+    createServer("SinglePlayer");
+    localConnect($pref::Player::Name);
+    if ($recordDemo && $Client::challenge != -1)
+    {
+        startDemoRecord();
+    }
+    commandToClient(ClientGroup.getObject(0), 'startChallenge', $Client::challenge, $Client::challengeDesc, $Client::challengeTip, $Client::challengeHighScore, $Client::challengeBronze, $Client::challengeSilver, $Client::challengeGold);
+    for (%i = 0; %i < $Client::challengeBots; %i++)
+    {
+        addBot($Client::challengeBotDifficulty);
+    }
+    $Game::orbIndex = $pref::Player::orb;
+    $Game::tutorialMode = $Client::challenge == -1;
+    startMatch($Client::challengeCourseFileName, $Client::challengeRounds, $Client::challengeCourseImage, $Client::challengeTimeLimit, 0, 1);
+}
+
+function soloDlg::onBack(%this)
+{
+    %this.hide();
+    mainMenuDlg.schedule(150, show);
+}
+
+function soloDlg::onOrb(%this)
+{
+    %this.hide();
+    soloOrbDlg.schedule(150, show);
+}
+
+function soloDlg::onHighScores(%this)
+{
+    %success = getSection(rankServer.retValue, 0, "^");
+    if (%success < 0)
+    {
+        return;
+    }
+    %refreshDate = getSection(rankServer.retValue, 1, "^");
+    if (%refreshDate == -1)
+    {
+        return;
+    }
+    $pref::Player::highScoreRefreshDate = %refreshDate;
+    updateGlobalScoresFromServer(rankServer.retValue);
+    soloDlg.updateGlobalScores($pref::Player::challenge);
+}
+
+function soloPanelOverlay::onAction(%this)
+{
+    if (soloDlg.nextPanel == 0 && globalScores.getText() $= "" && localScores.getText() $= "")
+    {
+        return;
+    }
+    soloDlg.cyclePanel();
+}

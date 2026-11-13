@@ -1,0 +1,8 @@
+[package]
+name = "orbz-sdl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SDL2 loaded at run time (no build-time dependency): window, input, audio and OpenGL context for macOS and Linux"
+
+[dependencies]

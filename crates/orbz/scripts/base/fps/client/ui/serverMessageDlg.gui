@@ -1,0 +1,83 @@
+new GuiControl(serverMessageDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    horizSizing = "right";
+    vertSizing = "bottom";
+    position = "0 0";
+    extent = "640 480";
+    minExtent = "8 8";
+    visible = "1";
+    helpTag = "0";
+    new GuiWindowCtrl(serverMessageWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        position = "0 10";
+        hAlign = "center";
+        vAlign = "center";
+        vAlignPadding = "10";
+        extent = "600 440";
+        text = "";
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 60";
+            hAlign = "width";
+            hAlignPadding = "30";
+            vAlign = "height";
+            vAlignPadding = "75";
+            new GuiScrollCtrl()
+            {
+                profile = "orbzScrollProfile";
+                position = "5 5";
+                hAlign = "width";
+                hAlignPadding = "5";
+                vAlign = "height";
+                vAlignPadding = "5";
+                hScrollBar = "alwaysOff";
+                vScrollBar = "dynamic";
+                childMargin = "5 5";
+                new GuiMLTextCtrl(serverMessageText)
+                {
+                    profile = "orbzTextProfile";
+                    hAlign = "width";
+                    hAlignPadding = "20";
+                    lineSpacing = "2";
+                    allowColorChars = "0";
+                    maxChars = "-1";
+                    lineCount = "0";
+                };
+            };
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            profile = "windowButtonProfile";
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            command = "serverMessageDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function serverMessageDlg::show(%this)
+{
+    $pref::Player::lastServerMessage = %this.msgId;
+    Canvas.pushDialog(%this);
+    serverMessageWindow.setAlpha(0);
+    serverMessageWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function serverMessageDlg::hide(%this)
+{
+    serverMessageWindow.setAlpha(1);
+    serverMessageWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule(125, popDialog, %this);
+}
+
+function serverMessageDlg::onClose(%this)
+{
+    %this.hide();
+    mainMenuDlg.schedule(150, show);
+}

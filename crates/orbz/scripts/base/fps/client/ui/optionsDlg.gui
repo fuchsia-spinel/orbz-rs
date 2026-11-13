@@ -1,0 +1,114 @@
+new GuiControl(optionsDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(optionsWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "250 425";
+        text = "Options";
+        canMove = "1";
+        new GuiAnimatedButtonCtrl(optionsAudioButton)
+        {
+            position = "0 55";
+            hAlign = "center";
+            profile = "audioButtonProfile";
+            command = "optionsDlg.onAudio();";
+            tip = "Set volume levels for all sound effects and music.";
+        };
+        new GuiAnimatedButtonCtrl(optionsControlsButton)
+        {
+            position = "0 115";
+            hAlign = "center";
+            profile = "controlsButtonProfile";
+            command = "optionsDlg.onControls();";
+            tip = "Define keyboard and mouse settings.";
+        };
+        new GuiAnimatedButtonCtrl(optionsGameButton)
+        {
+            position = "0 175";
+            hAlign = "center";
+            profile = "gameButtonProfile";
+            command = "optionsDlg.onGame();";
+            tip = "General game options are found here.";
+        };
+        new GuiAnimatedButtonCtrl(optionsQualityButton)
+        {
+            position = "0 235";
+            hAlign = "center";
+            profile = "qualityButtonProfile";
+            command = "optionsDlg.onQuality();";
+            tip = "Define the graphic quality of the game.";
+        };
+        new GuiAnimatedButtonCtrl(optionsVideoButton)
+        {
+            position = "0 295";
+            hAlign = "center";
+            profile = "videoButtonProfile";
+            command = "optionsDlg.onVideo();";
+            tip = "Configure video resolution and color depth.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "optionsDlg.onCancel();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function optionsDlg::show(%this)
+{
+    optionsWindow.setAlpha(0);
+    Canvas.pushDialog(%this);
+    optionsWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function optionsDlg::hide(%this)
+{
+    optionsWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::dialogFadeTime + 10, popDialog, %this);
+}
+
+function optionsDlg::onVideo(%this)
+{
+    %this.hide();
+    videoDlg.schedule(150, show);
+}
+
+function optionsDlg::onQuality(%this)
+{
+    %this.hide();
+    qualityPresetDlg.schedule(150, show);
+}
+
+function optionsDlg::onAudio(%this)
+{
+    %this.hide();
+    audioDlg.schedule(150, show);
+}
+
+function optionsDlg::onGame(%this)
+{
+    %this.hide();
+    gameDlg.schedule(150, show);
+}
+
+function optionsDlg::onControls(%this)
+{
+    %this.hide();
+    controlsDlg.schedule(150, show);
+}
+
+function optionsDlg::onCancel(%this)
+{
+    %this.hide();
+    %this.lastDlg.schedule(150, show);
+}

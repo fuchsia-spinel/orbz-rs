@@ -1,0 +1,17 @@
+$nbrVoiceMessages = 16;
+$voiceMessageText[0] = "Oh, yeah!";
+$voiceMessageText[1] = "Oh, no!";
+$voiceMessageText[2] = "I am master of the Orb!";
+$voiceMessageText[3] = "Fear my ninja know-how!";
+$voiceMessageText[4] = "So THAT'S the way it's gonna be!";
+$voiceMessageText[5] = "It's time to kick a little hiney.";
+$voiceMessageText[6] = "Yeeeeeehaaaaaaw!";
+$voiceMessageText[7] = "Ha ha ha!";
+$voiceMessageText[8] = "Nice shot!";
+$voiceMessageText[9] = "No way!";
+$voiceMessageText[10] = "Suffer my wrath!";
+$voiceMessageText[11] = "Don't do that!";
+$voiceMessageText[12] = "I am usually referred to as the master.";
+$voiceMessageText[13] = "Are you sure you want to do that?";
+$voiceMessageText[14] = "Will evil never rest?";
+$voiceMessageText[15] = "Oh, I wouldn't do that. I really wouldn't.";

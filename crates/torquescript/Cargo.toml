@@ -1,0 +1,8 @@
+[package]
+name = "torquescript"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TorqueScript (Torque Game Engine 1.x) lexer, parser and interpreter"
+
+[dependencies]

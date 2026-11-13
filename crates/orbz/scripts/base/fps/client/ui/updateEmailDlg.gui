@@ -1,0 +1,155 @@
+new GuiControl(updateEmailDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(updateEmailWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "420 255";
+        text = "Change E-mail Address";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            hAlign = "width";
+            hAlignPadding = "50";
+            position = "30 50";
+            text = "Enter your new E-mail address.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            hAlign = "width";
+            hAlignPadding = "50";
+            position = "30 70";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "New E-mail";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "170 100";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "200 32";
+        };
+        new GuiTextEditCtrl(updateEmailNewPasswordEdit)
+        {
+            profile = "orbzTextEditProfile";
+            position = "177 101";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "200 32";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "updateEmailDlg.onBack();";
+            text = "Cancel";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "updateEmailDlg.onAccept();";
+            text = "Accept";
+            accelerator = "return";
+        };
+    };
+};
+
+function updateEmailDlg::show(%this)
+{
+    Canvas.pushDialog(%this);
+    %this.showControls();
+}
+
+function updateEmailDlg::hide(%this)
+{
+    %this.hideControls();
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function updateEmailDlg::showControls(%this)
+{
+    updateEmailNewPasswordEdit.setText("");
+    updateEmailWindow.setAlpha(0);
+    updateEmailWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function updateEmailDlg::hideControls(%this)
+{
+    updateEmailWindow.setAlpha(1);
+    updateEmailWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function updateEmailDlg::onAccept(%this)
+{
+    %this.newEmail = trim(updateEmailNewPasswordEdit.getValue());
+    %this.startProcess();
+    %this.hide();
+}
+
+function updateEmailDlg::onBack(%this)
+{
+    %this.hide();
+    updateProfileDlg.schedule(150, show);
+}
+
+function updateEmailDlg::startProcess(%this)
+{
+    rankServer.updateEmail($rankServerId, %this.newEmail, "updateEmailDlg.endProcess();");
+}
+
+function updateEmailDlg::endProcess(%this)
+{
+    %success = getSection(rankServer.retValue, 0, "^");
+    if (%success)
+    {
+        $pref::Player::Email = %this.newEmail;
+        alertDlg.setMessage("Saved!");
+        alertDlg.command = "updateProfileDlg.schedule(150, show);";
+    }
+    else
+    {
+        %errorCode = getSection(rankServer.retValue, 1, "^");
+        %hide = 1;
+        if (%errorCode == 1)
+        {
+            alertDlg.setMessage("Submitted passwords did not match.");
+        }
+        else if (%errorCode == 2)
+        {
+            alertDlg.setMessage("Invalid password format");
+        }
+        else if (%errorCode == 3)
+        {
+            alertDlg.setMessage("Submitted email addr did not match.");
+        }
+        else if (%errorCode == 4)
+        {
+            alertDlg.setMessage("Invalid email address format");
+        }
+        else
+        {
+            alertDlg.setMessage("Update failed");
+        }
+        alertDlg.command = "updateEmailDlg.schedule(150, show);";
+    }
+    alertWindow.setText("Change E-mail");
+    alertDlg.schedule(150, show);
+}

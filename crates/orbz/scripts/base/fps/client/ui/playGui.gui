@@ -1,0 +1,618 @@
+new GameTSCtrl(playGui)
+{
+    profile = "GuiContentProfile";
+    horizSizing = "right";
+    vertSizing = "bottom";
+    position = "0 0";
+    extent = "640 480";
+    minExtent = "8 8";
+    visible = "1";
+    helpTag = "0";
+    noCursor = "1";
+    new GuiWindowCtrl(scoreBoardHud)
+    {
+        profile = "scoreBoardHudProfile";
+        extent = "160 160";
+        position = "-160 5";
+        resizeWidth = "0";
+        resizeHeight = "0";
+        canMove = "0";
+        canClose = "0";
+        canMinimize = "0";
+        canMaximize = "0";
+        new GuiTextCtrl(scoreBoardCurrentRound)
+        {
+            profile = "scoreBoardCurrentRoundProfile";
+            hAlign = "width";
+            hAlignPadding = "10";
+            vAlign = "bottom";
+            vAlignPadding = "7";
+            extent = "70 20";
+            text = "Round 1 of 3";
+        };
+    };
+    new GuiWindowCtrl(radarHud)
+    {
+        profile = "hudWindowProfile";
+        extent = "160 160";
+        position = "0 5";
+        resizeWidth = "0";
+        resizeHeight = "0";
+        canMove = "0";
+        canClose = "0";
+        canMinimize = "0";
+        canMaximize = "0";
+    };
+    new GuiRadarCtrl(radarCtrl)
+    {
+        rofile = "GuiDefaultProfile";
+        extent = "160 160";
+        position = "0 5";
+    };
+    new GuiBitmapCtrl(crossHairHud)
+    {
+        profile = "GuiDefaultProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "40 40";
+        visible = "0";
+    };
+    new GuiControl(scoreDetailHud)
+    {
+        profile = "GuiDefaultProfile";
+        extent = "400 400";
+    };
+    new GuiBitmapFontCtrl(scoreHud)
+    {
+        profile = "scoreHudProfile";
+        hAlign = "center";
+        position = "0 8";
+        text = "0";
+    };
+    new GuiControl(conScoreHud)
+    {
+        profile = "GuiDefaultProfile";
+        position = "0 65";
+    };
+    new GuiAnimatedBitmapCtrl(powerupHud)
+    {
+        autoPlay = "1";
+        looping = "1";
+        alternating = "1";
+        profile = "powerupHudProfile";
+        hAlign = "center";
+        hAlignPadding = "-170";
+        position = "0 -70";
+        new GuiBitmapCtrl(powerupHudBitmap)
+        {
+            profile = "GuiDefaultProfile";
+            extent = "64 64";
+        };
+    };
+    new GuiAnimatedBitmapCtrl(globalPowerupHud)
+    {
+        autoPlay = "0";
+        looping = "0";
+        alternating = "0";
+        profile = "powerupHudProfile";
+        hAlign = "center";
+        hAlignPadding = "170";
+        position = "0 -70";
+        new GuiBitmapCtrl(globalPowerupHudBitmap)
+        {
+            profile = "GuiDefaultProfile";
+            extent = "64 64";
+        };
+    };
+    new GuiBitmapCtrl(powerBarHud)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "fps/client/ui/orbz/powerBarWindow.png";
+        hAlign = "center";
+        vAlign = "center";
+        vAlignPadding = "40";
+        extent = "108 28";
+        new GuiAnimatedBitmapCtrl(powerBarCtrl)
+        {
+            profile = "powerBarHudProfile";
+            autoPlay = "0";
+            looping = "1";
+            alternating = "1";
+        };
+    };
+    new GuiControl(messagesHud)
+    {
+        profile = "messagesHudProfile";
+        position = "0 0";
+        hAlign = "width";
+        vAlign = "bottom";
+        extent = "0 174";
+        direction = "down";
+        fadeDelay = "5000";
+        fadeDuration = "5000";
+        lineHeight = "28";
+        scrollRate = "0.5";
+    };
+    new GuiBitmapCtrl(chatInputHud)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "fps/client/ui/orbz/chatInputWindow.png";
+        hAlign = "center";
+        vAlign = "bottom";
+        vAlignPadding = "154";
+        extent = "400 30";
+        visible = "0";
+        new GuiTextEditCtrl(chatInputCtrl)
+        {
+            profile = "chatInputHudProfile";
+            position = "14 6";
+            hAlign = "width";
+            hAlignPadding = "14";
+            vAlign = "height";
+            vAlignPadding = "5";
+            maxLength = "100";
+            altCommand = "chatInputHud.sendMessage();";
+            escapeCommand = "chatInputHud.onEscape();";
+        };
+    };
+    new GuiShapeNameHud(ballNameHud)
+    {
+        profile = "GuiDefaultProfile";
+        horizSizing = "width";
+        vertSizing = "height";
+        position = "2 -1";
+        extent = "653 485";
+        minExtent = "8 8";
+        helpTag = "0";
+        fillColor = "0.000000 0.000000 0.000000 0.250000";
+        frameColor = "0.000000 1.000000 0.000000 1.000000";
+        textColor = "1.000000 1.000000 1.000000 1.000000";
+        showFill = "0";
+        showFrame = "0";
+        verticalOffset = "1.25";
+        distanceFade = "600";
+        damageFillColor = "0.000000 1.000000 0.000000 1.000000";
+        damageFrameColor = "1.000000 0.600000 0.000000 1.000000";
+        damageRect = "30 4";
+    };
+    new GuiWindowCtrl(clockHud)
+    {
+        profile = "hudWindowProfile";
+        hAlign = "right";
+        hAlignPadding = "5";
+        vAlign = "bottom";
+        vAlignPadding = "5";
+        extent = "100 40";
+        new GuiClockHud(clockCtrl)
+        {
+            profile = "orbzCenteredTextProfile";
+            hAlign = "width";
+            vAlign = "height";
+        };
+    };
+    new GuiBitmapCtrl(LagIcon)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./orbz/lagicon.png";
+        extent = "48 48";
+        position = "5 0 ";
+        vAlign = "bottom";
+        vAlignPadding = "5";
+        visible = "0";
+    };
+    new GuiWindowCtrl(spectatorMessageHud)
+    {
+        profile = "orbzTitleWindowProfile";
+        position = "5 95";
+        extent = "280 170";
+        hAlign = "center";
+        vAlign = "center";
+        text = "Observer";
+        visible = "0";
+        new GuiMLTextCtrl(spectatorMessageText)
+        {
+            profile = "orbzSmallerCenteredTextProfile";
+            hAlign = "width";
+            hAlignPadding = "30";
+            vAlign = "height";
+            vAlignPadding = "30";
+            position = "30 50";
+            lineSpacing = "2";
+            allowColorChars = "0";
+            maxChars = "-1";
+        };
+    };
+    new GuiBitmapCtrl(countdownHud)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "124 56";
+    };
+    new GuiTextCtrl(playTipText)
+    {
+        profile = "orbzLobbyMessageProfile";
+        vAlign = "bottom";
+        hAlign = "width";
+        text = "";
+        visible = "0";
+    };
+    new GuiWindowCtrl(gameTipsHud)
+    {
+        profile = "orbzTitleWindowProfile";
+        position = "5 0";
+        vAlign = "bottom";
+        vAlignPadding = "5";
+        extent = "250 200";
+        text = "Game Tips";
+        new GuiMLTextCtrl(gameTipsText)
+        {
+            profile = "orbzSmallerTextProfile";
+            hAlign = "width";
+            hAlignPadding = "30";
+            position = "30 48";
+            lineSpacing = "2";
+            allowColorChars = "0";
+            maxChars = "-1";
+        };
+    };
+    new GuiTextCtrl(playGuiTutorialText)
+    {
+        profile = "orbzTutorialMessageProfile";
+        hAlign = "width";
+        vAlign = "bottom";
+        vAlignPadding = "200";
+    };
+    new GuiTextCtrl(playGuiTutorialText2)
+    {
+        profile = "orbzTutorialMessage2Profile";
+        hAlign = "width";
+        vAlign = "bottom";
+        vAlignPadding = "175";
+    };
+    new GuiBitmapCtrl(playGuiFader)
+    {
+        profile = "GuiDefaultProfile";
+        bitmap = "./orbz/black.bmp";
+        hAlign = "width";
+        vAlign = "height";
+        visible = "1";
+    };
+};
+
+function playGui::show(%this)
+{
+    spectatorMessageText.setText("<just:center>You are an observer until the match is over.  Use the keyboard (WASD keys) and mouse to move around and watch the action!");
+    Canvas.setContent(%this);
+    playGuiFader.visible = 1;
+    %this.endingRound = 0;
+}
+
+function playGui::hide(%this)
+{
+    nextRoundDlg.hide();
+    playGuiFader.setAlpha(0);
+    playGuiFader.setVisible(1);
+    playGuiFader.animateAlpha(1, 0, $pref::Interface::fadeTime);
+    clientCmdSetWaterState(0);
+    clientGlobalPowerupDeactivated();
+    clientPowerupDepleted();
+    echo("Performance Statistics");
+    echo("--- Course = " @ $Client::missionName);
+    echo("--- Resolution = " @ $pref::Video::resolution @ " (" @ $pref::Video::fullScreen @ ")");
+    echo("--- Quality = " @ "VS:" @ $pref::Video::disableVerticalSync @ ", VD:" @ $pref::visibleDistanceMod @ ", TD:" @ $pref::Terrain::screenError @ ", SD:" @ $pref::TS::screenError @ ", CD:" @ $pref::CloudsOn @ "/" @ $pref::NumCloudLayers @ ", PD:" @ $pref::Particle::detailAdjust);
+    echo("--- Stats = " @ %this.perfHigh @ " / " @ %this.perfLow @ " / " @ %this.perfSum / %this.perfSamples);
+    cancel(%this.hideSchedule);
+}
+
+function playGui::onWake(%this)
+{
+    $enableDirectInput = 1;
+    activateDirectInput();
+    if (!isDemoPlaying())
+    {
+        MoveMap.push();
+    }
+    %this.hideControls();
+}
+
+function playGui::onSleep(%this)
+{
+    if (!isDemoPlaying())
+    {
+        MoveMap.pop();
+    }
+    %this.hideControls();
+    cancel(%this.tickSchedule);
+    cancel(%this.perfSchedule);
+    cancel(%this.countdownSchedule1);
+    cancel(%this.countdownSchedule2);
+    cancel(%this.countdownSchedule3);
+}
+
+function playGui::onRenderWake(%this)
+{
+    crossHairHud.init();
+    %this.hideControls();
+    if (%this.playCountdown)
+    {
+        %this.playCountdown = 0;
+    }
+    else
+    {
+        if (!$Client::tutorialMode)
+        {
+            startMusic("GameMusic");
+        }
+        %this.showControls();
+    }
+    if (isDemoPlaying())
+    {
+        playTipText.setText("(press ESCAPE to stop demo playback)");
+        playTipText.setVisible(1);
+    }
+    playGuiFader.animateAlpha(0, 500, $pref::Interface::fadeTime);
+    playGuiFader.schedule(1000 + $pref::Interface::fadeTime, setVisible, 0);
+    alxSetChannelVolume($SimAudioType, adjustChannelVolume($pref::Audio::channelVolume[$SimAudioType]));
+    %this.perfSamples = 0;
+    %this.perfSum = 0;
+    %this.perfLow = 1000;
+    %this.perfHigh = 0;
+    %this.perfSchedule = %this.schedule(5000, perfCount);
+}
+
+function playGui::perfCount(%this)
+{
+    %this.perfSamples++;
+    if (%this.perfLow > $fps::real)
+    {
+        %this.perfLow = $fps::real;
+    }
+    if (%this.perfHigh < $fps::real)
+    {
+        %this.perfHigh = $fps::real;
+    }
+    %this.perfSum += $fps::real;
+    %this.perfSchedule = %this.schedule(1000, perfCount);
+}
+
+function playGui::hideControls(%this)
+{
+    scoreBoardHud.setState(0, 1);
+    radarHud.setState(0, 1);
+    scoreHud.hide();
+    clockHud.hide();
+    scoreDetailHud.hide();
+    messagesHud.hide();
+    chatInputHud.hide();
+    powerupHud.hide();
+    globalPowerupHud.hide();
+    crossHairHud.visible = 0;
+    powerBarHud.visible = 0;
+    conScoreHud.visible = 0;
+    ballNameHud.visible = 0;
+    spectatorMessageHud.visible = 0;
+    countdownHud.visible = 0;
+    gameTipsHud.hide();
+    playGuiTutorialText.visible = 0;
+    playGuiTutorialText2.visible = 0;
+    playTipText.visible = 0;
+    %this.controlsHidden = 1;
+}
+
+function playGui::showControls(%this)
+{
+    if (!$Client::singlePlayer || $Client::singlePlayer && $nbrPlayers > 1)
+    {
+        scoreBoardHud.setState(1);
+    }
+    messagesHud.show();
+    ballNameHud.setVisible(!$pref::Game::parentalFilter);
+    if (%this.timeLimit > 0 || $Challenge::awardType[$Client::challenge] $= "seconds")
+    {
+        clockHud.show();
+    }
+    if ($pref::player::radarState $= "")
+    {
+        $pref::player::radarState = 1;
+    }
+    radarHud.setState($pref::player::radarState);
+    if (!playerList_isLocalPlayerSpectator())
+    {
+        scoreHud.show();
+        scoreDetailHud.show();
+        conScoreHud.visible = 1;
+        crossHairHud.visible = $Client::aiming;
+    }
+    else if (%this.skipSpectatorMessage)
+    {
+        %this.skipSpectatorMessage = 0;
+    }
+    else
+    {
+        spectatorMessageHud.setAlpha(1);
+        spectatorMessageHud.visible = 1;
+        spectatorMessageHud.animateAlpha(0, 6000, 1000);
+    }
+    if ($Client::tutorialMode && $tutorialStarted)
+    {
+        playGuiTutorialText.setVisible(1);
+        playGuiTutorialText.setAlpha(1);
+        playGuiTutorialText2.setVisible(1);
+        playGuiTutorialText2.setAlpha(1);
+    }
+    %this.controlsHidden = 0;
+}
+
+function playGui::matchOver(%this)
+{
+    if ($Client::tutorialMode)
+    {
+        endTutorial();
+        nextRoundWindow.setText("Tutorial Complete");
+        nextRoundDlg.setLeaderName();
+        nextRoundDlgLeaderStatus.setText("You are ready for Challenge #1!");
+        nextRoundDlgSubText.setText("Returning to Main Menu");
+    }
+    else if ($Client::singlePlayer)
+    {
+        %challenge = $Client::challenge;
+        nextRoundWindow.setText("Challenge #" @ %challenge + 1);
+        if ($Challenge::medalAwarded $= "")
+        {
+            nextRoundDlgLeaderName.setText("No Medal");
+        }
+        else
+        {
+            nextRoundDlgLeaderName.setText($Challenge::medalAwarded @ " Medal");
+        }
+        nextRoundDlgLeaderStatus.setText($Challenge::message);
+        if ($Challenge::unlockedNext)
+        {
+            nextRoundDlgSubText.setText("Challenge #" @ %challenge + 2 @ " unlocked!");
+        }
+        else if ($Challenge::newHighScore)
+        {
+            nextRoundDlgSubText.setText("New personal high score!");
+        }
+        else
+        {
+            nextRoundDlgSubText.setText("Returning to Main Menu");
+        }
+    }
+    else
+    {
+        nextRoundWindow.setText("Match Over");
+        nextRoundDlgSubText.setText("Returning to the Lobby");
+        nextRoundDlgLeaderStatus.setText("is the winner!");
+        nextRoundDlg.setLeaderName();
+    }
+    %this.matchOrRoundComplete();
+    if (!$Client::singlePlayer)
+    {
+        playerList_snapshot();
+        lobbyGui.showFinalScores = 1;
+    }
+}
+
+function playGui::roundComplete(%this)
+{
+    nextRoundWindow.setText("Round Complete");
+    nextRoundDlgSubText.setText("Prepare for the next round.");
+    nextRoundDlgLeaderStatus.setText("is in the lead!");
+    nextRoundDlg.setLeaderName();
+    %this.matchOrRoundComplete();
+}
+
+function playGui::matchOrRoundComplete(%this)
+{
+    if (Canvas.getContent() != %this.getId())
+    {
+        return;
+    }
+    cancel(%this.tickSchedule);
+    Canvas.popDialog(quitDlg);
+    Canvas.popDialog(questionDlg);
+    Canvas.popDialog(optionsDlg);
+    Canvas.popDialog(videoDlg);
+    Canvas.popDialog(qualityDlg);
+    Canvas.popDialog(audioDlg);
+    Canvas.popDialog(controlsDlg);
+    chatInputHud.hide();
+    powerupHud.hide();
+    globalPowerupHud.hide();
+    crossHairHud.visible = 0;
+    powerBarHud.visible = 0;
+    clockCtrl.schedule(1000, stop);
+    gameTipsHud.hide();
+    nextRoundDlg.show();
+    %this.endingRound = 1;
+    cancel(%this.hideSchedule);
+    %this.hideSchedule = %this.schedule(7000, hide);
+}
+
+function playGui::startCountdown(%this)
+{
+    if (playerList_isLocalPlayerSpectator())
+    {
+        return;
+    }
+    radarCtrl.resetZoomFactor();
+    if (!$Client::tutorialMode)
+    {
+        gameTipsHud.showStartMatch();
+    }
+    countdownHud.visible = 1;
+    %this.setCountdown(3);
+    %this.countdownSchedule1 = %this.schedule(1000, setCountdown, 2);
+    %this.countdownSchedule2 = %this.schedule(2000, setCountdown, 1);
+    %this.countdownSchedule3 = %this.schedule(3000, setCountdown, 0);
+}
+
+function playGui::finishCountdown(%this)
+{
+    if (%this.timeLimit > 0)
+    {
+        clockCtrl.setTime(%this.timeLimit * 60);
+    }
+    if (!playerList_isLocalPlayerSpectator())
+    {
+        countdownHud.visible = 0;
+        startMusic("GameMusic");
+        playGui.showControls();
+    }
+    else if (%this.timeLimit > 0 || $Challenge::awardType[$Client::challenge] $= "seconds")
+    {
+        clockHud.show();
+    }
+}
+
+function playGui::setTimeLimit(%this, %timeLimit)
+{
+    %this.timeLimit = %timeLimit;
+    if (%timeLimit > 0)
+    {
+        clockCtrl.setTime(%timeLimit * 60);
+    }
+}
+
+function playGui::setCountdown(%this, %count)
+{
+    if (%count == 3)
+    {
+        countdownHud.setBitmap("fps/client/ui/orbz/3.png");
+        alxPlay(countdown3AudioProfile, 0, 0, 0);
+    }
+    else if (%count == 2)
+    {
+        countdownHud.setBitmap("fps/client/ui/orbz/2.png");
+        alxPlay(countdown2AudioProfile, 0, 0, 0);
+    }
+    else if (%count == 1)
+    {
+        countdownHud.setBitmap("fps/client/ui/orbz/1.png");
+        alxPlay(countdown1AudioProfile, 0, 0, 0);
+    }
+    else if (%count == 0)
+    {
+        countdownHud.setBitmap("fps/client/ui/orbz/go.png");
+        alxPlay(countdownGoAudioProfile, 0, 0, 0);
+    }
+    alxPlay($countdownHandle);
+}
+
+function playGui::playTickSound(%this)
+{
+    if (%this.tickCount > 9)
+    {
+        return;
+    }
+    if (%this.tickCount == 0)
+    {
+        gameTipsHud.showTimeExpiring();
+    }
+    %this.tickCount++;
+    alxPlay(countdown3AudioProfile, 0, 0, 0);
+    %this.tickSchedule = %this.schedule(1000, playTickSound);
+}

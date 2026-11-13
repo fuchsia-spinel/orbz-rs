@@ -1,0 +1,189 @@
+new GuiControl(HelpDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    open = "0";
+    new GuiBitmapCtrl(helpBackground)
+    {
+        profile = "GuiDefaultProfile";
+        hAlign = "width";
+        vAlign = "height";
+        bitmap = "./orbz/fill.png";
+    };
+    new GuiWindowCtrl(helpWindow)
+    {
+        profile = "orbzButtonWindowSolidProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "600 500";
+        text = "Orbz Help";
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "30 60";
+            hAlign = "width";
+            hAlignPadding = "30";
+            vAlign = "height";
+            vAlignPadding = "85";
+            new GuiScrollCtrl()
+            {
+                profile = "orbzScrollProfile";
+                position = "5 5";
+                hAlign = "width";
+                hAlignPadding = "5";
+                vAlign = "height";
+                vAlignPadding = "5";
+                hScrollBar = "alwaysOff";
+                vScrollBar = "dynamic";
+                childMargin = "5 5";
+                new GuiMLTextCtrl(HelpText)
+                {
+                    profile = "orbzTextProfile";
+                    hAlign = "width";
+                    hAlignPadding = "20";
+                    lineSpacing = "2";
+                    allowColorChars = "0";
+                    maxChars = "-1";
+                    lineCount = "0";
+                };
+            };
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "helpDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "helpDlg.onBack();";
+            text = "< Back";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "helpDlg.onNext();";
+            text = "Next >";
+        };
+    };
+};
+
+function HelpDlg::show(%this)
+{
+    %this.restartDemoTimer = mainMenuDlg.demoTimer !$= "";
+    if (%this.restartDemoTimer)
+    {
+        cancel(mainMenuDlg.demoTimer);
+    }
+    Canvas.pushDialog(%this);
+    helpWindow.setAlpha(0);
+    helpWindow.animateAlpha(1, 0, 100);
+    helpBackground.setAlpha(0);
+    helpBackground.animateAlpha(1, 0, 100);
+    %this.open = 1;
+    if (%this.startingPage !$= "")
+    {
+        %this.page = %this.startingPage;
+        %this.startingPage = "";
+    }
+    else
+    {
+        %this.page = 0;
+    }
+    %this.totalPages = 11;
+    %this.update();
+}
+
+function HelpDlg::hide(%this)
+{
+    helpWindow.animateAlpha(0, 0, 100);
+    helpBackground.animateAlpha(0, 0, 100);
+    Canvas.schedule(125, popDialog, %this);
+    %this.open = 0;
+    mainMenuCreditsButton.setIdle();
+    mainMenuHelpButton.setIdle();
+    if (%this.restartDemoTimer)
+    {
+        mainMenuDlg.startDemoTimer();
+    }
+}
+
+function HelpDlg::update(%this)
+{
+    %fo =     new FileObject();;
+    %fo.openForRead("fps/client/help/" @ %this.page @ ".hfl");
+    %text = "";
+    while (!%fo.isEOF())
+    {
+        %line = %fo.readLine();
+        %text = %text @ %line @ "\n";
+    }
+    %fo.delete();
+    %text = strreplace(%text, " TAB ", "\t");
+    HelpText.clear();
+    HelpText.setText(%text);
+}
+
+function HelpDlg::toggle(%this)
+{
+    if (%this.open)
+    {
+        %this.hide();
+    }
+    else
+    {
+        %this.show();
+    }
+}
+
+function HelpDlg::onClose(%this)
+{
+    %this.hide();
+    if (%this.closeCommand !$= "")
+    {
+        eval(%this.closeCommand);
+        %this.closeCommand = "";
+    }
+}
+
+function HelpDlg::onBack(%this)
+{
+    if (%this.page == 0)
+    {
+        return;
+    }
+    %this.page--;
+    %this.update();
+}
+
+function HelpDlg::onNext(%this)
+{
+    if (%this.page == %this.totalPages - 1)
+    {
+        return;
+    }
+    %this.page++;
+    %this.update();
+}
+
+function GuiControl::getHelpPage(%this)
+{
+}
+
+function GuiMLTextCtrl::onURL(%this, %url)
+{
+    gotoWebPage(%url);
+}

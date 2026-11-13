@@ -1,0 +1,3 @@
+#!/bin/sh
+# Admin commands against the running container's data:  docker compose exec orbz orbz-admin admin players list
+exec python -m orbz_server --config "${ORBZ_DATA:-/data}/orbz-server.json" "$@"

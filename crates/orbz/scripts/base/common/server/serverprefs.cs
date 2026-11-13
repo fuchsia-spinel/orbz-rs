@@ -1,0 +1,16 @@
+$pref::server::adminpassword = "";
+$pref::server::bantime = "1800";
+$pref::server::botautolevel = "1";
+$pref::server::botstartinglevel = "2";
+$pref::server::bottauntfrequency = "10";
+$pref::server::connectionerror = "You do not have the correct version\nof Orbz to connect to this server.";
+$pref::server::displayonmaster = "Always";
+$pref::server::floodprotectionenabled = "1";
+$pref::server::info = "";
+$pref::server::kickbantime = "300";
+$pref::server::maxchatlen = "120";
+$pref::server::maxplayers = "10";
+$pref::server::name = "Orbz Server";
+$pref::server::password = "";
+$pref::server::port = "28000";
+$pref::server::regionmask = "2";

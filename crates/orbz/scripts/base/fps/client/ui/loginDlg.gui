@@ -1,0 +1,252 @@
+new GuiControl(loginDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(loginWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "400 320";
+        text = "Player Name";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 62";
+            text = "Name";
+        };
+        new GuiWindowCtrl()
+        {
+            profile = "orbzControlProfile";
+            position = "130 60";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl(loginNameEdit)
+        {
+            profile = "orbzTextEditProfile";
+            position = "137 61";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            variable = "pref::Player::Name";
+        };
+        new GuiTextCtrl(loginPasswordLabel)
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "Password";
+        };
+        new GuiWindowCtrl(loginPasswordWindow)
+        {
+            profile = "orbzControlProfile";
+            position = "130 100";
+            hAlign = "width";
+            hAlignPadding = "30";
+            extent = "0 32";
+        };
+        new GuiTextEditCtrl(loginPasswordEdit)
+        {
+            profile = "orbzTextEditProfile";
+            position = "137 101";
+            hAlign = "width";
+            hAlignPadding = "37";
+            extent = "0 32";
+            variable = "Client::orsPassword";
+            Password = "1";
+        };
+        new GuiCheckBoxCtrl(loginRegisteredCheckbox)
+        {
+            profile = "orbzCheckBoxProfile";
+            position = "30 0";
+            hAlign = "width";
+            vAlign = "bottom";
+            vAlignPadding = "125";
+            extent = "0 30";
+            variable = "pref::Player::RegisteredName";
+            text = " Online Ranking";
+        };
+        new GuiTextCtrl(loginRankText1)
+        {
+            profile = "orbzSmallerTextProfile";
+            position = "67 0";
+            vAlign = "bottom";
+            vAlignPadding = "107";
+            text = "Check this box to be ranked against";
+        };
+        new GuiTextCtrl(loginRankText2)
+        {
+            profile = "orbzSmallerTextProfile";
+            position = "67 0";
+            vAlign = "bottom";
+            vAlignPadding = "90";
+            text = "other Orbz players.  Post your high";
+        };
+        new GuiTextCtrl(loginRankText3)
+        {
+            profile = "orbzSmallerTextProfile";
+            position = "67 0";
+            vAlign = "bottom";
+            vAlignPadding = "72";
+            text = "scores online when playing Solo!";
+        };
+        new GuiMLTextCtrl(loginRankText)
+        {
+            profile = "orbzSmallerTextProfile";
+            hAlign = "width";
+            hAlignPadding = "30";
+            position = "30 116";
+            lineSpacing = "2";
+            allowColorChars = "0";
+            maxChars = "-1";
+            visible = "0";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            position = "30 0";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "loginDlg.onBack();";
+            text = "Cancel";
+            accelerator = "escape";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "right";
+            hAlignPadding = "30";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "loginDlg.onAccept();";
+            text = "Accept";
+            accelerator = "return";
+        };
+    };
+};
+
+function loginDlg::show(%this)
+{
+    if (!$pref::Game::savePassword)
+    {
+        $pref::Player::password = "";
+    }
+    loginRankText.setText("<just:center>Buy the Full Version to register a unique player name and be ranked against other Orbz players in both Solo and Online modes!");
+    if ($pref::Game::autoLogin && $pref::Player::RegisteredName && $pref::Player::Name !$= "" && $pref::Player::password !$= "")
+    {
+        $rankServerId = "";
+        $playerRank = "";
+        $Client::orsPassword = $pref::Player::password;
+        validateAccountDlg.show();
+    }
+    else
+    {
+        Canvas.pushDialog(%this);
+        %this.updateWindow();
+        %this.showControls();
+        loginPasswordEdit.setValue($pref::Player::password);
+        if ($pref::Player::RegisteredName && $pref::Player::Name !$= "")
+        {
+            loginPasswordEdit.makeFirstResponder(1);
+        }
+    }
+}
+
+function loginDlg::hide(%this)
+{
+    %this.hideControls();
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function loginDlg::showControls(%this)
+{
+    loginWindow.setAlpha(0);
+    loginWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function loginDlg::hideControls(%this)
+{
+    loginWindow.setAlpha(1);
+    loginWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function loginDlg::onAccept(%this)
+{
+    %this.hide();
+    $Client::orsPassword = loginPasswordEdit.getValue();
+    if ($pref::Game::savePassword)
+    {
+        $pref::Player::password = $Client::orsPassword;
+    }
+    else
+    {
+        $pref::Player::password = "";
+    }
+    $rankServerId = "";
+    $playerRank = "";
+    if (isProductRegistered() && ($pref::Player::RegisteredName || $pref::Player::Name $= ""))
+    {
+        validateAccountDlg.schedule(150, show);
+    }
+    else
+    {
+        %this.nextDlg.schedule(150, show);
+    }
+}
+
+function loginDlg::onBack(%this)
+{
+    %this.hide();
+    mainMenuDlg.schedule(150, show);
+}
+
+function loginDlg::updateWindow(%this)
+{
+    %productRegistered = isProductRegistered();
+    loginRegisteredCheckbox.setVisible(%productRegistered);
+    loginRankText1.setVisible(%productRegistered);
+    loginRankText2.setVisible(%productRegistered);
+    loginRankText3.setVisible(%productRegistered);
+    loginRankText.setVisible(!%productRegistered);
+    loginWindow.setVisible(0);
+    %showPassword = 0;
+    if (%productRegistered && $pref::Player::RegisteredName)
+    {
+        %showPassword = 1;
+    }
+    loginPasswordLabel.setVisible(%showPassword);
+    loginPasswordWindow.setVisible(%showPassword);
+    loginPasswordEdit.setVisible(%showPassword);
+    %x = getWord(loginWindow.getPosition(), 0);
+    %y = getWord(loginWindow.getPosition(), 1);
+    %w = getWord(loginWindow.getExtent(), 0);
+    %h = getWord(loginWindow.getExtent(), 1);
+    if (%showPassword)
+    {
+        %h = 300;
+    }
+    else
+    {
+        %h = 260;
+    }
+    loginWindow.resize(%x, %y, %w, %h);
+    %x = getWord(loginDlg.getPosition(), 0);
+    %y = getWord(loginDlg.getPosition(), 1);
+    %w = getWord(loginDlg.getExtent(), 0);
+    %h = getWord(loginDlg.getExtent(), 1);
+    loginDlg.resize(%x, %y, %w, %h);
+    loginWindow.setVisible(1);
+    loginNameEdit.makeFirstResponder(1);
+}
+
+function loginRegisteredCheckbox::onAction(%this)
+{
+    loginDlg.updateWindow();
+    if ($pref::Player::RegisteredName && $pref::Player::Name !$= "")
+    {
+        loginPasswordEdit.makeFirstResponder(1);
+    }
+}

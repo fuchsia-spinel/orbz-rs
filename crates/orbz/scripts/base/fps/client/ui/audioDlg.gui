@@ -1,0 +1,269 @@
+new GuiControl(audioDlg)
+{
+    profile = "GuiModelessDialogProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(audioWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "400 345";
+        text = "Audio Options";
+        canMove = "1";
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 62";
+            text = "Master Volume";
+        };
+        new GuiAnimatedButtonCtrl(audioMasterVolumeButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 60";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the master volume for all audio in the game.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 102";
+            text = "Music Volume";
+        };
+        new GuiAnimatedButtonCtrl(audioMusicVolumeButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 100";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the volume of the music.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 142";
+            text = "Game Volume";
+        };
+        new GuiAnimatedButtonCtrl(audioSFXVolumeButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 140";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the volume of the in-game sound effects.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 182";
+            text = "Menu Volume";
+        };
+        new GuiAnimatedButtonCtrl(audioMenuVolumeButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 180";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the volume of the menu sound effects.";
+        };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 222";
+            text = "Voice Messages";
+        };
+        new GuiAnimatedButtonCtrl(audioVoiceMessagesButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 220";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set the volume of the in-game voice messages.";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "audioDlg.onClose();";
+            text = "Close";
+            accelerator = "escape";
+        };
+    };
+};
+
+function audioDlg::show(%this)
+{
+    audioMasterVolumeButton.update();
+    audioMusicVolumeButton.update();
+    audioSFXVolumeButton.update();
+    audioMenuVolumeButton.update();
+    audioVoiceMessagesButton.update();
+    Canvas.pushDialog(%this);
+    audioWindow.setAlpha(0);
+    audioWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function audioDlg::hide(%this)
+{
+    audioWindow.setAlpha(1);
+    audioWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+    Canvas.schedule($pref::Interface::fadeTime, popDialog, %this);
+}
+
+function audioDlg::onClose(%this)
+{
+    %this.hide();
+    optionsDlg.schedule(150, show);
+}
+
+function audioMasterVolumeButton::onAction(%this)
+{
+    $pref::Audio::masterVolume += 0.25;
+    if ($pref::Audio::masterVolume > 1)
+    {
+        $pref::Audio::masterVolume = 0;
+    }
+    alxListenerf(AL_GAIN_LINEAR, adjustChannelVolume($pref::Audio::masterVolume));
+    if ($pref::Audio::masterVolume == 0)
+    {
+        stopMusic();
+    }
+    else if ($pref::Audio::channelVolume[$MusicAudioType] > 0 && $lastMusicTrack !$= "")
+    {
+        startMusic($lastMusicTrack);
+    }
+    %this.update();
+}
+
+function audioMasterVolumeButton::update(%this)
+{
+    if ($pref::Audio::masterVolume == 0)
+    {
+        %this.setText("Off");
+    }
+    else if ($pref::Audio::masterVolume == 1)
+    {
+        %this.setText("Full");
+    }
+    else
+    {
+        %this.setText($pref::Audio::masterVolume * 100 @ "%");
+    }
+}
+
+function audioMusicVolumeButton::onAction(%this)
+{
+    $pref::Audio::channelVolume[$MusicAudioType] += 0.25;
+    if ($pref::Audio::channelVolume[$MusicAudioType] > 1)
+    {
+        $pref::Audio::channelVolume[$MusicAudioType] = 0;
+    }
+    alxSetChannelVolume($MusicAudioType, adjustChannelVolume($pref::Audio::channelVolume[$MusicAudioType]));
+    if ($pref::Audio::channelVolume[$MusicAudioType] == 0)
+    {
+        stopMusic();
+    }
+    else if ($pref::Audio::masterVolume > 0 && $lastMusicTrack !$= "")
+    {
+        startMusic($lastMusicTrack);
+    }
+    %this.update();
+}
+
+function audioMusicVolumeButton::update(%this)
+{
+    if ($pref::Audio::channelVolume[$MusicAudioType] == 0)
+    {
+        %this.setText("Off");
+    }
+    else if ($pref::Audio::channelVolume[$MusicAudioType] == 1)
+    {
+        %this.setText("Full");
+    }
+    else
+    {
+        %this.setText($pref::Audio::channelVolume[$MusicAudioType] * 100 @ "%");
+    }
+}
+
+function audioSFXVolumeButton::onAction(%this)
+{
+    $pref::Audio::channelVolume[$SimAudioType] += 0.25;
+    if ($pref::Audio::channelVolume[$SimAudioType] > 1)
+    {
+        $pref::Audio::channelVolume[$SimAudioType] = 0;
+    }
+    $pref::Audio::channelVolume[$VoiceAudioType] = $pref::Audio::channelVolume[$SimAudioType];
+    alxSetChannelVolume($SimAudioType, adjustChannelVolume($pref::Audio::channelVolume[$SimAudioType]));
+    alxSetChannelVolume($VoiceAudioType, adjustChannelVolume($pref::Audio::channelVolume[$VoiceAudioType]));
+    %this.update();
+}
+
+function audioSFXVolumeButton::update(%this)
+{
+    if ($pref::Audio::channelVolume[$SimAudioType] == 0)
+    {
+        %this.setText("Off");
+    }
+    else if ($pref::Audio::channelVolume[$SimAudioType] == 1)
+    {
+        %this.setText("Full");
+    }
+    else
+    {
+        %this.setText($pref::Audio::channelVolume[$SimAudioType] * 100 @ "%");
+    }
+}
+
+function audioMenuVolumeButton::onAction(%this)
+{
+    $pref::Audio::channelVolume[$GuiAudioType] += 0.25;
+    if ($pref::Audio::channelVolume[$GuiAudioType] > 1)
+    {
+        $pref::Audio::channelVolume[$GuiAudioType] = 0;
+    }
+    alxSetChannelVolume($GuiAudioType, adjustChannelVolume($pref::Audio::channelVolume[$GuiAudioType]));
+    %this.update();
+}
+
+function audioMenuVolumeButton::update(%this)
+{
+    if ($pref::Audio::channelVolume[$GuiAudioType] == 0)
+    {
+        %this.setText("Off");
+    }
+    else if ($pref::Audio::channelVolume[$GuiAudioType] == 1)
+    {
+        %this.setText("Full");
+    }
+    else
+    {
+        %this.setText($pref::Audio::channelVolume[$GuiAudioType] * 100 @ "%");
+    }
+}
+
+function audioVoiceMessagesButton::onAction(%this)
+{
+    $pref::Audio::voiceMessages = !$pref::Audio::voiceMessages;
+    %this.update();
+}
+
+function audioVoiceMessagesButton::update(%this)
+{
+    if ($pref::Audio::voiceMessages)
+    {
+        %this.setText("On");
+    }
+    else
+    {
+        %this.setText("Off");
+    }
+}

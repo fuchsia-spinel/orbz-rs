@@ -1,0 +1,69 @@
+new GuiControl(updateProfileDlg)
+{
+    profile = "GuiDefaultProfile";
+    hAlign = "width";
+    vAlign = "height";
+    new GuiWindowCtrl(updateProfileWindow)
+    {
+        profile = "orbzButtonWindowProfile";
+        hAlign = "center";
+        vAlign = "center";
+        extent = "250 245";
+        text = "Change Profile";
+        canMove = "1";
+        new GuiAnimatedButtonCtrl(updateProfilePasswordButton)
+        {
+            position = "0 55";
+            hAlign = "center";
+            profile = "passwordButtonProfile";
+            command = "updateProfileDlg.onPassword();";
+        };
+        new GuiAnimatedButtonCtrl(updateProfileEmailButton)
+        {
+            position = "0 115";
+            hAlign = "center";
+            profile = "emailButtonProfile";
+            command = "updateProfileDlg.onEmail();";
+        };
+        new GuiAnimatedButtonCtrl()
+        {
+            hAlign = "center";
+            vAlign = "bottom";
+            vAlignPadding = "9";
+            profile = "windowButtonProfile";
+            command = "updateProfileDlg.onCancel();";
+            text = "Cancel";
+            accelerator = "escape";
+        };
+    };
+};
+
+function updateProfileDlg::show(%this)
+{
+    updateProfileWindow.setAlpha(0);
+    Canvas.pushDialog(%this);
+    updateProfileWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
+}
+
+function updateProfileDlg::hide(%this)
+{
+    updateProfileWindow.animateAlpha(0, 0, $pref::Interface::dialogFadeTime);
+}
+
+function updateProfileDlg::onPassword(%this)
+{
+    %this.hide();
+    updatePasswordDlg.schedule(150, show);
+}
+
+function updateProfileDlg::onEmail(%this)
+{
+    %this.hide();
+    updateEmailDlg.schedule(150, show);
+}
+
+function updateProfileDlg::onCancel(%this)
+{
+    %this.hide();
+    rankDlg.schedule(510, show);
+}

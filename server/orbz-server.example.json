@@ -1,0 +1,26 @@
+{
+  "bind_host": "0.0.0.0",
+  "https_port": 8443,
+  "tls_cert": "/etc/letsencrypt/live/orbz.example.com/fullchain.pem",
+  "tls_key": "/etc/letsencrypt/live/orbz.example.com/privkey.pem",
+
+  "db_path": "/var/lib/orbz-server/orbz.sqlite",
+
+  "udp_port": 28002,
+  "game_types": ["Orbz"],
+
+  "web_enabled": true,
+  "web_dir": "/var/lib/orbz-server/web",
+  "web_site_name": "Orbz",
+  "public_url": "https://orbz.example.com:8443",
+  "web_download_url": "",
+
+  "latest_version": "",
+  "maps_mode": "learn",
+
+  "smtp_host": "",
+  "smtp_port": 587,
+  "smtp_user": "",
+  "smtp_password": "",
+  "mail_from": "orbz@example.com"
+}
