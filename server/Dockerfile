@@ -8,7 +8,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends openssl \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin orbz \
- && mkdir -p /data/tls /data/web /data/backups && chown -R orbz:orbz /data
+ && mkdir -p /data/tls /data/web /data/backups /backups /state && chown -R orbz:orbz /data /backups /state
+# /backups and /state must exist in the image owned by the service user: Docker gives a new named volume the ownership of the
+# folder it is mounted over, and a volume that starts out root-owned cannot be written by this non-root user (deploy/docker-compose.yml)
 
 WORKDIR /app
 COPY orbz_server ./orbz_server

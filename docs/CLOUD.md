@@ -209,6 +209,9 @@ Restore: stop the server, put a file at `db_path` (`/data/orbz.sqlite`), start i
 (`docker compose cp backup:/backups ./backups`, or the provider's object storage) or enable the droplet's own backups; this is the part no script here can do for you.
 Without Docker: `python3 -m orbz_server --config my.json backup-schedule --dir /var/backups/orbz` as a service, or the one-line `backup` in a cron job.
 
+If a `backup` or `monitor` volume was created by an earlier version of the image (root-owned, so "Permission denied" on `/backups` or `/state`), fix it once:
+`docker compose run --rm --no-deps -u root --entrypoint chown backup -R 10001:10001 /backups` and the same with `monitor` and `/state`.
+
 **Monitoring and alerts.** The `monitor` service checks every minute: the public site over TLS (and how many days the certificate has left, alerting under 14),
 the server on its internal address, free disk space (under 10 %), and the age of the newest backup (over 36 h). A problem alerts after 3 failed rounds in a row, repeats
 every 12 hours while it lasts, and sends one "recovered" message. Where alerts go (any combination; with none, they are only in `docker compose logs monitor backup`):
