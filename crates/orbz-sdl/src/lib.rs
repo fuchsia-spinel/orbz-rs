@@ -75,6 +75,17 @@ pub struct DisplayMode {
     pub driverdata: *mut c_void,
 }
 
+/// The start of `SDL_Surface` (the layout is fixed in SDL 2): enough to reach a window surface's pixels.
+#[repr(C)]
+pub struct SurfaceRaw {
+    pub flags: u32,
+    pub format: *mut c_void,
+    pub w: c_int,
+    pub h: c_int,
+    pub pitch: c_int,
+    pub pixels: *mut c_void,
+}
+
 /// `SDL_Rect`
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,6 +202,7 @@ sdl_api! {
     create_rgb_surface_with_format_from: "SDL_CreateRGBSurfaceWithFormatFrom" => fn(*mut c_void, c_int, c_int, c_int, c_int, u32) -> Surface;
     free_surface: "SDL_FreeSurface" => fn(Surface);
     get_desktop_display_mode: "SDL_GetDesktopDisplayMode" => fn(c_int, *mut DisplayMode) -> c_int;
+    get_window_display_index: "SDL_GetWindowDisplayIndex" => fn(Window) -> c_int;
     start_text_input: "SDL_StartTextInput" => fn();
     gl_set_attribute: "SDL_GL_SetAttribute" => fn(c_int, c_int) -> c_int;
     gl_create_context: "SDL_GL_CreateContext" => fn(Window) -> GlContext;

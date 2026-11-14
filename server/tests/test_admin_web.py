@@ -1,0 +1,586 @@
+"""The /admin page: first-visit setup, e-mailed one-time codes at every sign-in, sessions, CSRF, and the management actions."""
+import http.client
+import re
+import shutil
+import ssl
+import tempfile
+import threading
+import unittest
+from urllib.parse import urlencode
+
+from helpers import MailStub, T0
+from orbz_server import auth, cli, tlsutil
+from orbz_server.app import App
+from orbz_server.config import Config
+from orbz_server.db import Database
+from orbz_server.httpd import TlsServer
+from orbz_server.master import open_udp_socket
+
+PW = "correct horse battery"
+EVIL = "<script>alert(1)</script>"
+
+
+class Headers(dict):
+    def get(self, k, d=None):
+        return super().get(k, d)
+
+
+class Mail(MailStub):
+    def __init__(self, configured=True):
+        super().__init__()
+        self.configured = configured
+
+    def code(self, n=-1):
+        return re.search(r"\n\s+([0-9]{8})\n", self.sent[n][2]).group(1)
+
+
+class Client:
+    """A browser: keeps cookies, fills in the CSRF field."""
+
+    def __init__(self, t, ip="203.0.113.5"):
+        self.t, self.ip, self.jar, self.last = t, ip, {}, None
+
+    def req(self, method, target, form=None, csrf=True, headers=None):
+        h = Headers(headers or {})
+        if self.jar:
+            h["Cookie"] = "; ".join("%s=%s" % kv for kv in self.jar.items())
+        body = b""
+        if method == "POST":
+            f = dict(form or {})
+            if csrf and "csrf" not in f:
+                f["csrf"] = self.csrf()
+            body = urlencode(f).encode()
+        st, hdrs, data = self.t.admin.handle(method, target, self.ip, h, body)
+        self.setcookies = [v for k, v in hdrs if k == "Set-Cookie"]
+        for c in self.setcookies:
+            name, _, rest = c.partition("=")
+            val = rest.split(";")[0]
+            if "Max-Age=0" in c:
+                self.jar.pop(name, None)
+            else:
+                self.jar[name] = val
+        self.last = (st, dict(hdrs), data.decode("utf-8"))
+        return self.last
+
+    def get(self, target):
+        return self.req("GET", target)
+
+    def post(self, target, form=None, **kw):
+        return self.req("POST", target, form, **kw)
+
+    def csrf(self):
+        if self.last is None or "name=\"csrf\"" not in self.last[2]:
+            self.get("/admin")
+        return re.search(r'name="csrf" value="([0-9a-f]+)"', self.last[2]).group(1)
+
+
+def signed_in(c):
+    return "Overview" in c.get("/admin")[2]
+
+
+class Base(unittest.TestCase):
+    def make(self, mail=None, **kw):
+        self.mail = mail or Mail()
+        self.cfg = Config(**kw)
+        self.now = T0
+        self.app = App(self.cfg, mailer=self.mail, udp_sock=open_udp_socket("127.0.0.1", 0), db=Database(":memory:"), now=lambda: self.now)
+        self.admin = self.app.admin
+        self.addCleanup(self.app.db.close)
+        self.addCleanup(self.app.verifier.sock.close) if hasattr(self.app.verifier, "sock") else None
+        return self
+
+    def setUp(self):
+        self.make(admin_setup_code_required=False)
+
+    def setup_admin(self, c=None, name="boss", email="boss@example.org", code=None):
+        c = c or Client(self)
+        c.get("/admin")
+        form = {"username": name, "email": email, "password": PW, "password2": PW}
+        if code is not None:
+            form["code"] = code
+        st, _, body = c.post("/admin/setup", form)
+        self.assertEqual(st, 200, body)
+        self.assertIn("Enter your code", body)
+        c.post("/admin/otp", {"code": self.mail.code()})
+        self.assertEqual(c.last[0], 303)
+        return c
+
+    def login(self, c=None, ip="203.0.113.5"):
+        c = c or Client(self, ip)
+        c.get("/admin")
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        self.assertIn("Enter your code", c.last[2])
+        c.post("/admin/otp", {"code": self.mail.code()})
+        self.assertEqual(c.last[0], 303, c.last[2])
+        return c
+
+
+class Setup(Base):
+    def test_first_visit_shows_setup_then_creates_the_admin_after_the_code(self):
+        c = Client(self)
+        st, h, body = c.get("/admin")
+        self.assertEqual(st, 200)
+        for word in ("Administrator user name", "E-mail address", "Password again"):
+            self.assertIn(word, body)
+        self.assertNotIn("Setup code", body)                      # switched off in setUp
+        c.post("/admin/setup", {"username": "boss", "email": "boss@example.org", "password": PW, "password2": PW})
+        self.assertEqual(len(self.mail.sent), 1)
+        self.assertEqual(self.mail.sent[0][0], "boss@example.org")
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM admin_user"), 0)    # not yet: the address is unproven
+        c.post("/admin/otp", {"code": self.mail.code()})
+        self.assertEqual(c.last[0], 303)
+        self.assertEqual(self.app.db.one("SELECT name, email FROM admin_user")["email"], "boss@example.org")
+        st, _, body = c.get("/admin")
+        self.assertIn("Overview", body)
+        # a stranger now sees the sign-in form, not the setup form
+        st, _, body = Client(self, "198.51.100.9").get("/admin")
+        self.assertIn("one-time code", body)
+        self.assertNotIn("Set up the administrator", body)
+
+    def test_setup_needs_the_logged_code_by_default(self):
+        self.make(admin_setup_code_required=True)
+        code = self.admin.setup_code()
+        self.assertRegex(code, r"^[0-9a-f]{8}-[0-9a-f]{8}$")
+        c = Client(self)
+        c.get("/admin")
+        form = {"username": "boss", "email": "boss@example.org", "password": PW, "password2": PW, "code": "nope"}
+        st, _, body = c.post("/admin/setup", form)
+        self.assertEqual(st, 403)
+        self.assertEqual(self.mail.sent, [])
+        self.setup_admin(c, code=code.upper())                     # case and spaces do not matter
+        self.assertIsNone(self.app.rank._meta_get("admin_setup_code", None) or None)
+
+    def test_without_a_mail_account_setup_is_refused(self):
+        self.make(mail=Mail(configured=False), admin_setup_code_required=False)
+        st, _, body = Client(self).get("/admin")
+        self.assertIn("smtp_host", body)
+        self.assertNotIn('name="password"', body)
+        c = Client(self)
+        c.get("/admin")
+        tok = self.admin.mac("csrf", c.jar["orbz_csrf"])[:40]     # there is no form to take it from: forge the POST anyway
+        c.post("/admin/setup", {"csrf": tok, "username": "boss", "email": "b@example.org", "password": PW, "password2": PW})
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM admin_pending"), 0)
+        self.assertEqual(self.mail.sent, [])
+
+    def test_setup_validation(self):
+        c = Client(self)
+        c.get("/admin")
+        good = {"username": "boss", "email": "boss@example.org", "password": PW, "password2": PW}
+        for bad, text in ((dict(good, username="a b"), "user name"), (dict(good, email="nope"), "e-mail"),
+                          (dict(good, password="short", password2="short"), "password must be"),
+                          (dict(good, password2="different password!"), "not the same"),
+                          (dict(good, password="a" * 20, password2="a" * 20), "repetitive")):
+            st, _, body = c.post("/admin/setup", bad)
+            self.assertEqual(st, 400, text)
+            self.assertIn(text, body)
+        self.assertEqual(self.mail.sent, [])
+
+    def test_a_failed_mail_leaves_no_account_and_no_pending_code(self):
+        class Down(Mail):
+            def send(self, *a):
+                return False
+        self.make(mail=Down(), admin_setup_code_required=False)
+        c = Client(self)
+        c.get("/admin")
+        st, _, body = c.post("/admin/setup", {"username": "boss", "email": "boss@example.org", "password": PW, "password2": PW})
+        self.assertEqual(st, 502)
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM admin_pending"), 0)
+
+    def test_setup_cannot_be_repeated(self):
+        self.setup_admin()
+        c = Client(self, "198.51.100.1")
+        c.get("/admin")
+        c.post("/admin/setup", {"username": "evil", "email": "evil@example.org", "password": PW, "password2": PW})
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM admin_user"), 1)
+        self.assertEqual(self.app.db.scalar("SELECT name FROM admin_user"), "boss")
+        self.assertEqual(len(self.mail.sent), 1)
+
+    def test_cli_reset_and_setup_code(self):
+        self.make(admin_setup_code_required=True)
+        self.setup_admin(code=self.admin.setup_code())
+        self.admin.reset()
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM admin_user"), 0)
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM admin_sessions"), 0)
+        self.assertIn("Set up the administrator", Client(self).get("/admin")[2])
+        self.assertTrue(self.admin.setup_code())                  # a fresh one
+
+
+class SignIn(Base):
+    def setUp(self):
+        super().setUp()
+        self.setup_admin()
+        self.mail.sent.clear()
+
+    def test_password_alone_is_never_enough(self):
+        c = Client(self, "198.51.100.7")
+        c.get("/admin")
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        self.assertEqual(len(self.mail.sent), 1)
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM admin_sessions WHERE ip = ?", ("198.51.100.7",)), 0)
+        self.assertEqual(c.get("/admin/players")[0], 303)          # still anonymous
+        self.assertIn("Enter your code", c.get("/admin")[2])
+
+    def test_wrong_password_and_unknown_user_look_the_same_and_send_nothing(self):
+        a, b = Client(self), Client(self)
+        for c, user in ((a, "boss"), (b, "nobody")):
+            c.get("/admin")
+            c.post("/admin/login", {"username": user, "password": "wrong password!"})
+        self.assertEqual(a.last[0], b.last[0])
+        self.assertIn("Wrong user name or password", a.last[2])
+        self.assertIn("Wrong user name or password", b.last[2])
+        self.assertEqual(self.mail.sent, [])
+
+    def test_code_login_session_cookie_flags(self):
+        c = self.login()
+        flags = [x for x in c.setcookies if x.startswith("orbz_admin=")][0]
+        for part in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/admin"):
+            self.assertIn(part, flags)
+        self.assertNotIn("Max-Age", flags)
+        st, h, body = c.get("/admin")
+        self.assertIn("Overview", body)
+        self.assertEqual(h["Cache-Control"], "no-store")
+        self.assertIn("noindex", h["X-Robots-Tag"])
+        self.assertIn("default-src 'none'", h["Content-Security-Policy"])
+
+    def test_wrong_codes_run_out_after_five_tries(self):
+        c = Client(self)
+        c.get("/admin")
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        real = self.mail.code()
+        wrong = "00000000" if real != "00000000" else "11111111"
+        for i in range(4):
+            st, _, body = c.post("/admin/otp", {"code": wrong})
+            self.assertEqual(st, 401)
+            self.assertIn("not right", body)
+        st, _, body = c.post("/admin/otp", {"code": wrong})
+        self.assertIn("last try", body)
+        c.post("/admin/otp", {"code": real})                       # too late: the attempt is gone
+        self.assertFalse(signed_in(c))
+        self.assertIn('name="username"', c.get("/admin")[2])
+
+    def test_code_expires_and_works_once(self):
+        c = Client(self)
+        c.get("/admin")
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        code = self.mail.code()
+        self.now += self.cfg.admin_otp_minutes * 60 + 1
+        st, _, body = c.post("/admin/otp", {"code": code})
+        self.assertEqual(st, 410)
+        # a fresh attempt: use the code, then try to use it again from a second browser
+        c2 = self.login()
+        used = self.mail.code()
+        c3 = Client(self)
+        c3.get("/admin")
+        c3.post("/admin/login", {"username": "boss", "password": PW})
+        c3.post("/admin/otp", {"code": used})
+        self.assertFalse(signed_in(c3))
+
+    def test_resend_is_spaced_capped_and_replaces_the_old_code(self):
+        c = Client(self)
+        c.get("/admin")
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        first = self.mail.code()
+        st, _, body = c.post("/admin/resend")
+        self.assertEqual(st, 429)
+        self.assertEqual(len(self.mail.sent), 1)
+        self.now += 61
+        c.post("/admin/resend")
+        self.assertEqual(len(self.mail.sent), 2)
+        second = self.mail.code()
+        if first != second:
+            c.post("/admin/otp", {"code": first})
+            self.assertFalse(signed_in(c))                         # the first code died with the resend
+        self.now += 61
+        c.post("/admin/resend")
+        self.now += 61
+        st, _, body = c.post("/admin/resend")
+        self.assertEqual(len(self.mail.sent), 3)
+        self.assertIn("No more codes", body)
+        self.assertNotIn("Send a new code", body)
+
+    def test_mail_volume_is_capped(self):
+        for i in range(5):
+            c = Client(self, "198.51.100.30")
+            c.get("/admin")
+            c.post("/admin/login", {"username": "boss", "password": PW})
+        c = Client(self, "198.51.100.30")
+        c.get("/admin")
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        self.assertEqual(c.last[0], 429)
+        self.assertEqual(len(self.mail.sent), 5)
+
+    def test_guessing_passwords_is_throttled_even_for_the_right_one(self):
+        c = Client(self, "198.51.100.20")
+        c.get("/admin")
+        for i in range(8):
+            c.post("/admin/login", {"username": "boss", "password": "guess number %d" % i})
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        self.assertEqual(c.last[0], 429)
+        self.assertEqual(self.mail.sent, [])
+        self.now += 901
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        self.assertEqual(len(self.mail.sent), 1)
+
+    def test_a_pending_code_is_tied_to_the_network(self):
+        c = Client(self)
+        c.get("/admin")
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        code = self.mail.code()
+        c.ip = "192.0.2.77"
+        c.get("/admin")
+        c.post("/admin/otp", {"code": code})
+        self.assertFalse(signed_in(c))
+
+    def test_sessions_end_by_idle_by_age_by_logout_and_by_address(self):
+        c = self.login()
+        self.now += self.cfg.admin_idle_minutes * 60 - 5
+        self.assertIn("Overview", c.get("/admin")[2])              # activity keeps it alive
+        self.now += self.cfg.admin_idle_minutes * 60 + 5
+        self.assertNotIn("Overview", c.get("/admin")[2])
+        self.mail.sent.clear()
+        c = self.login()
+        for _ in range(20):                                        # busy, but the total age is capped
+            self.now += 1500
+            c.get("/admin")
+        self.assertNotIn("Overview", c.get("/admin")[2])
+        c = self.login()
+        c.ip = "192.0.2.50"
+        self.assertNotIn("Overview", c.get("/admin")[2])
+        c = self.login()
+        c.post("/admin/logout")
+        self.assertEqual(c.get("/admin/players")[0], 303)
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM admin_sessions"), 0)
+
+    def test_csrf_and_origin(self):
+        c = self.login()
+        pid = self.player("victim")
+        c.get("/admin/players")
+        st, _, _ = c.post("/admin/players/%d/disable" % pid, {}, csrf=False)
+        self.assertEqual(st, 403)
+        st, _, _ = c.post("/admin/players/%d/disable" % pid, {"csrf": "0" * 40})
+        self.assertEqual(st, 403)
+        st, _, _ = c.post("/admin/players/%d/disable" % pid, {"csrf": self.other_csrf()})
+        self.assertEqual(st, 403)                                  # a token from someone else's session
+        st, _, _ = c.req("POST", "/admin/players/%d/disable" % pid, {"csrf": c.csrf()}, headers={"Origin": "https://evil.example", "Host": "orbz.example"})
+        self.assertEqual(st, 403)
+        st, _, _ = c.req("POST", "/admin/players/%d/disable" % pid, {"csrf": c.csrf()}, headers={"Origin": "null"})
+        self.assertEqual(st, 403)
+        self.assertEqual(self.app.db.scalar("SELECT disabled FROM players WHERE id = ?", (pid,)), 0)
+        st, _, _ = c.req("POST", "/admin/players/%d/disable" % pid, {"csrf": c.csrf()}, headers={"Origin": "https://orbz.example", "Host": "orbz.example"})
+        self.assertEqual(st, 303)
+        self.assertEqual(self.app.db.scalar("SELECT disabled FROM players WHERE id = ?", (pid,)), 1)
+
+    def other_csrf(self):
+        o = Client(self, "198.51.100.99")
+        o.get("/admin")
+        return o.csrf()
+
+    def player(self, name, **kw):
+        self.app.db.x("INSERT INTO players (name, pass_hash, created, email, rating) VALUES (?,?,?,?,?)",
+                      (name, auth.hash_password("pw12345"), T0, name + "@example.org", 1500))
+        return self.app.db.scalar("SELECT id FROM players WHERE name = ?", (name,))
+
+    def test_anonymous_requests_reach_nothing(self):
+        c = Client(self)
+        for p in ("/admin/players", "/admin/maps", "/admin/courses", "/admin/messages", "/admin/account", "/admin/player/1"):
+            self.assertEqual(c.get(p)[0], 303, p)
+        pid = self.player("victim")
+        c.get("/admin")
+        st, _, _ = c.post("/admin/players/%d/delete" % pid, {"confirm": "victim"})
+        self.assertEqual(st, 303)
+        self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM players WHERE id = ?", (pid,)), 1)
+        self.assertEqual(self.login().get("/admin/nope")[0], 404)
+
+
+class Manage(Base):
+    def setUp(self):
+        super().setUp()
+        self.setup_admin()
+        self.c = self.login()
+        self.db = self.app.db
+
+    def player(self, name):
+        self.db.x("INSERT INTO players (name, pass_hash, created, email, rating) VALUES (?,?,?,?,?)",
+                  (name, auth.hash_password("pw12345"), T0, name + "@example.org", 1500))
+        return self.db.scalar("SELECT id FROM players WHERE name = ?", (name,))
+
+    def test_dashboard_and_player_list_search_and_escaping(self):
+        evil = self.player(EVIL)
+        a = self.player("alice")
+        st, _, body = self.c.get("/admin/players")
+        self.assertNotIn("<script>", body)
+        self.assertIn("&lt;script&gt;", body)
+        self.assertIn("alice", body)
+        body = self.c.get("/admin/players?q=ali")[2]
+        self.assertIn("alice", body)
+        self.assertNotIn("&lt;script", body)
+        self.assertIn("Players (1)", body)
+        self.assertIn("Players (2)", self.c.get("/admin/players")[2])
+        self.assertNotIn("<script>", self.c.get("/admin/player/%d" % evil)[2])
+        self.assertEqual(self.c.get("/admin/player/99999")[0], 404)
+        self.assertIn("Players", self.c.get("/admin")[2])
+
+    def test_disable_enable_logout_and_delete_with_confirmation(self):
+        pid = self.player("alice")
+        self.db.x("INSERT INTO sessions VALUES (?,?,?,?,?)", ("h", pid, T0, T0, "1.1.1.1"))
+        self.db.x("INSERT INTO solo_scores VALUES (?,?,?,?)", (pid, 0, 100, T0))
+        self.db.x("INSERT INTO course_scores VALUES (?,?,?,?)", (pid, "a" * 64, 100, T0))
+        self.c.post("/admin/players/%d/disable" % pid)
+        r = self.db.one("SELECT disabled FROM players WHERE id = ?", (pid,))
+        self.assertEqual(r["disabled"], 1)
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM sessions WHERE player_id = ?", (pid,)), 0)
+        self.c.post("/admin/players/%d/enable" % pid)
+        self.assertEqual(self.db.scalar("SELECT disabled FROM players WHERE id = ?", (pid,)), 0)
+        self.c.post("/admin/players/%d/delete" % pid, {"confirm": "bob"})
+        self.assertIn("wrong", self.c.last[1]["Location"])
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM players WHERE id = ?", (pid,)), 1)
+        self.c.post("/admin/players/%d/delete" % pid, {"confirm": "Alice"})
+        for t in ("players", "solo_scores", "course_scores"):
+            self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM %s" % t), 0, t)
+        self.assertEqual(self.c.post("/admin/players/%d/disable" % pid)[0], 303)       # already gone: harmless
+
+    def test_maps(self):
+        self.db.x("INSERT INTO maps (crc, name, approved, first_seen) VALUES ('123','Seen',0,?)", (T0,))
+        self.assertIn("WAITING", self.c.get("/admin/maps")[2])
+        self.c.post("/admin/maps/approve", {"crc": "123", "name": "Nice"})
+        r = self.db.one("SELECT * FROM maps WHERE crc = '123'")
+        self.assertEqual((r["approved"], r["name"]), (1, "Nice"))
+        self.c.post("/admin/maps/approve", {"crc": "-77"})
+        self.assertEqual(self.db.scalar("SELECT approved FROM maps WHERE crc = '-77'"), 1)
+        self.c.post("/admin/maps/approve", {"crc": "1; DROP TABLE maps"})
+        self.assertIn("bad", self.c.last[1]["Location"])
+        self.c.post("/admin/maps/delete", {"crc": "123"})
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM maps WHERE crc = '123'"), 0)
+
+    def test_courses(self):
+        h = "c" * 64
+        self.db.x("INSERT INTO courses VALUES (?,?,?,0,?)", (h, "New", 0, T0))
+        self.db.x("INSERT INTO course_scores VALUES (1,?,5,?)", (h, T0))
+        self.assertIn(h[:16], self.c.get("/admin/courses")[2])
+        self.c.post("/admin/courses/approve", {"hash": h})
+        self.assertEqual(self.db.scalar("SELECT approved FROM courses WHERE hash = ?", (h,)), 1)
+        self.c.post("/admin/courses/delete", {"hash": "d" * 64})
+        self.assertIn("bad", self.c.last[1]["Location"])
+        self.c.post("/admin/courses/delete", {"hash": h})
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM courses"), 0)
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM course_scores"), 0)
+
+    def test_messages(self):
+        self.c.post("/admin/messages/add", {"header": "Hello", "body": "Line one\r\nLine two " + EVIL})
+        m = self.db.one("SELECT * FROM messages")
+        self.assertEqual(m["header"], "Hello")
+        self.assertEqual(m["active"], 1)
+        self.assertNotIn("<script>", self.c.get("/admin/messages")[2])
+        self.c.post("/admin/messages/toggle", {"id": str(m["id"])})
+        self.assertEqual(self.db.scalar("SELECT active FROM messages"), 0)
+        self.c.post("/admin/messages/add", {"header": "", "body": "x"})
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM messages"), 1)
+        self.c.post("/admin/messages/delete", {"id": str(m["id"])})
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM messages"), 0)
+
+    def test_change_password_revokes_other_sessions_and_tells_the_admin(self):
+        other = self.login(ip="203.0.113.99")
+        self.assertIn("Overview", other.get("/admin")[2])
+        self.mail.sent.clear()
+        new = "an entirely new passphrase"
+        self.c.post("/admin/account/password", {"current": "wrong wrong wrong", "password": new, "password2": new})
+        self.assertIn("bad", self.c.last[1]["Location"])
+        self.c.post("/admin/account/password", {"current": PW, "password": new, "password2": "mismatch mismatch"})
+        self.assertIn("bad", self.c.last[1]["Location"])
+        self.c.post("/admin/account/password", {"current": PW, "password": new, "password2": new})
+        self.assertIn("n=pw", self.c.last[1]["Location"])
+        self.assertTrue(auth.verify_password(new, self.db.scalar("SELECT pass_hash FROM admin_user")))
+        self.assertIn("Overview", self.c.get("/admin")[2])
+        self.assertNotIn("Overview", other.get("/admin")[2])
+        self.assertEqual(self.mail.sent[-1][0], "boss@example.org")
+
+    def test_audit_log_records_sign_ins_and_actions(self):
+        self.c.post("/admin/messages/add", {"header": "H", "body": "B"})
+        body = self.c.get("/admin/account")[2]
+        for ev in ("setup", "login", "message-add"):
+            self.assertIn(ev, body)
+        self.assertNotIn(PW, body)
+        self.assertNotIn(self.mail.code(), body)
+
+    def test_disabled_by_config(self):
+        self.make(admin_enabled=False)
+        self.assertIsNone(self.app.admin)
+
+
+@unittest.skipUnless(shutil.which("openssl"), "openssl command line tool not available")
+class OverTls(unittest.TestCase):
+    """The same thing through the real HTTP handler: routing, POST bodies, HEAD, size limit, cookies."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="orbz-adm-")
+        cls.certs = tlsutil.make_dev_cert(cls.tmp, "localhost")
+        cls.mail = Mail()
+        cfg = Config(admin_setup_code_required=False)
+        cls.app = App(cfg, mailer=cls.mail, udp_sock=open_udp_socket("127.0.0.1", 0), db=Database(":memory:"))
+        cls.app.start()
+        cls.srv = TlsServer(cls.app, tlsutil.make_context(cls.certs["cert"], cls.certs["key"]), "127.0.0.1", 0)
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.ctx = ssl.create_default_context(cafile=cls.certs["ca"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        cls.app.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def call(self, method, path, form=None, raw=None, cookies=None):
+        c = http.client.HTTPSConnection("localhost", self.port, context=self.ctx, timeout=5)
+        h = {"Cookie": "; ".join("%s=%s" % kv for kv in (cookies or {}).items())} if cookies else {}
+        body = raw if raw is not None else (urlencode(form).encode() if form is not None else None)
+        if method == "POST":
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+        c.request(method, path, body, h)
+        r = c.getresponse()
+        data = r.read().decode()
+        hdrs = r.getheaders()
+        c.close()
+        return r.status, hdrs, data
+
+    @staticmethod
+    def jar(hdrs, into):
+        for k, v in hdrs:
+            if k.lower() == "set-cookie":
+                name, _, rest = v.partition("=")
+                if "Max-Age=0" in v:
+                    into.pop(name, None)
+                else:
+                    into[name] = rest.split(";")[0]
+
+    def test_full_flow_head_and_limits(self):
+        st, hdrs, body = self.call("GET", "/admin")
+        self.assertEqual(st, 200)
+        self.assertIn("Set up the administrator", body)
+        st, _, data = self.call("HEAD", "/admin")
+        self.assertEqual((st, data), (200, ""))
+        jar = {}
+        self.jar(hdrs, jar)
+        token = re.search(r'name="csrf" value="([0-9a-f]+)"', body).group(1)
+        st, _, _ = self.call("POST", "/admin/setup", raw=b"x" * 9000, cookies=jar)
+        self.assertEqual(st, 413)
+        st, hdrs, body = self.call("POST", "/admin/setup", {"csrf": token, "username": "boss", "email": "boss@example.org",
+                                                           "password": PW, "password2": PW}, cookies=jar)
+        self.assertEqual(st, 200, body)
+        self.jar(hdrs, jar)
+        token = re.search(r'name="csrf" value="([0-9a-f]+)"', body).group(1)
+        st, hdrs, _ = self.call("POST", "/admin/otp", {"csrf": token, "code": self.mail.code()}, cookies=jar)
+        self.assertEqual(st, 303)
+        self.assertEqual(dict(hdrs)["Location"], "/admin")
+        self.jar(hdrs, jar)
+        st, _, body = self.call("GET", "/admin/players", cookies=jar)
+        self.assertEqual(st, 200)
+        self.assertIn("Players", body)
+        # the public site and the game protocol are untouched
+        self.assertEqual(self.call("GET", "/")[0], 200)
+        self.assertEqual(self.call("GET", "/administrator")[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

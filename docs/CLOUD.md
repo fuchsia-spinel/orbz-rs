@@ -39,7 +39,7 @@ parallel clients opening a new TLS connection for every request:
 | TCP 8443 (configurable) | HTTPS only: game rank/master requests and the website. There is no plain-HTTP listener |
 | UDP 28002 (configurable) | master verification of listed game servers and the NAT broker (bind, punch, relay) |
 | a host name and a certificate | the game checks the certificate chain and the name. Let's Encrypt works; without a name use a private CA (`gen-cert`, then `ca-file =` in the player's `orbz.cfg`) |
-| Python 3.8+ | stdlib only. The test suite here ran on 3.13; I did not run it on 3.8-3.10 or on aarch64 |
+| Python 3.12+ | stdlib only. CI runs the test suite on 3.12 and 3.13; older versions are not tested, and neither is aarch64 |
 | a writable data folder | `db_path`; WAL mode (three files), owner-only permissions |
 
 ## Oracle Cloud Always Free
@@ -134,24 +134,31 @@ and expect to deal with reclamation; use AWS only as a trial.
 One `docker compose up` gives the server and a Caddy reverse proxy that gets and renews a Let's Encrypt certificate by itself, so there is
 no certbot, systemd unit or Python install to look after.
 
-    internet --TCP 443--> caddy (Let's Encrypt cert) --TLS, checked against the server's own CA--> orbz-server :8443 (no published port)
-    internet --UDP 28002----------------------------------------------------------------------> orbz-server (game server checks, NAT help)
+    internet --TCP 443 (IPv4 + IPv6)--> caddy (host network, Let's Encrypt cert) --TLS to 127.0.0.1:8443--> orbz-server (published on loopback only)
+    internet --UDP 28002 (IPv4)-----------------------------------------------------------------------> orbz-server (game server checks, NAT help)
 
 * The server still has no plain-HTTP listener, so the proxy talks TLS to it too: on first start the container makes an internal CA and
   certificate (`/data/tls`, 10 years, name `orbz`) and Caddy trusts exactly that CA (`tls_trust_pool`, `tls_server_name orbz`).
+* **IPv6.** Caddy runs with `network_mode: host` (Linux), so it listens on the droplet's IPv4 *and* IPv6 addresses itself and sees every visitor's
+  real address; Docker's own port publishing would show IPv6 visitors as its gateway address, which would break the per-address limits. Give the
+  droplet an IPv6 address (DigitalOcean: tick "IPv6" when creating it or under Networking), add an `AAAA` record next to the `A` record and open
+  TCP 80/443 for IPv6 in the firewall. The server itself listens dual-stack (`bind_host: "auto"`: `::` with IPv4 as well, IPv4 only if the machine has no IPv6)
+  and counts an IPv6 visitor as its whole /64 for the login, creation and page limits, since one household owns billions of addresses in it.
+  **The game protocol stays IPv4:** the game's UDP game-server traffic and the master's "which address is this host" checks are IPv4-only, so the master
+  refuses to list a host that connects over IPv6 (`":" in ctx.ip`); IPv6 is for the website, ranks and logins. Tests: `server/tests/test_ipv6.py`
+  (the dual-stack listener test is skipped on machines without IPv6, as this build machine is, so it has not run here).
 * Caddy sets `X-Forwarded-For` to the real client address, replacing what the client sent, and the server is told to use it
-  (`trust_proxy_header`, set by the image's first-start config; only the proxy can reach port 8443, nothing publishes it). This
-  matters: the master compares the HTTPS client's address with the UDP address of a game server, and the login/creation limits are per address.
+  (`trust_proxy_header`, set by the image's first-start config; the server's port is bound to 127.0.0.1, so only processes on the droplet can reach it).
   Test: `ProxyHeader` in `server/tests/test_https.py`.
 * **UDP is not proxied.** The master talks UDP to the players' game servers (verification probes, NAT bind/punch), so UDP 28002 is published
-  straight from the container (`28002:28002/udp`). IPv4 only: Docker's IPv6 publishing is off by default, so players reach the site over IPv4.
+  straight from the container (`28002:28002/udp`), IPv4 only.
 * The game's `orbz.cfg` is `server = https://<DOMAIN>` (port 443 is the default for https).
 
 Steps:
 
 1. Create a droplet (Ubuntu LTS; a 1 GiB / $6 one is comfortable, the $4 / 512 MiB one fits the server, Caddy and Docker's daemon but has little left over, so add a swap file)
    and an `A` record `<DOMAIN>` -> the droplet's IPv4 address.
-2. **Cloud Firewall** (Networking > Firewalls, free): inbound TCP 22 (ideally only from your address), TCP 80, TCP 443, UDP 28002. Use this rather than `ufw`: Docker
+2. **Cloud Firewall** (Networking > Firewalls, free): inbound TCP 22 (ideally only from your address), TCP 80, TCP 443 (IPv4 and IPv6), UDP 28002. Use this rather than `ufw`: Docker
    publishes ports by writing its own iptables rules, which `ufw` does not filter. Only those three ports are published.
 3. On the droplet: `curl -fsSL https://get.docker.com | sh`, then `git clone <your repo> && cd orbz-rs/server/deploy`.
 4. `cp .env.example .env`, set `DOMAIN` and `ACME_EMAIL`, then `docker compose up -d --build`. The first certificate takes under a minute once DNS resolves
@@ -164,7 +171,7 @@ Day to day (all from `server/deploy`):
     docker compose exec orbz orbz-admin backup /data/backups/orbz-$(date +%a).sqlite
     docker compose cp orbz:/data/backups ./backups                        # then copy off the droplet; also consider DigitalOcean's droplet backups
     docker compose cp ./web/. orbz:/data/web/                             # website pictures made with `web-assets` on your own computer
-    git pull && docker compose up -d --build                              # update (the data volumes stay)
+    ./update.sh                                                           # update with a backup first and an automatic rollback (below)
 
 Settings live in `/data/orbz-server.json` inside the `orbz-data` volume (written on first start from `.env`; every key is in `server/orbz-server.example.json`
 and `server/orbz_server/config.py`). The slim image has no editor: `docker compose cp orbz:/data/orbz-server.json .`, edit, `docker compose cp orbz-server.json orbz:/data/`,
@@ -174,15 +181,40 @@ Not run here: there is no Docker daemon in the build environment, so the image h
 (first start, config and certificate creation, health check against the running server), `docker compose config` accepting the compose file, and the
 forwarded-address behaviour in the Python tests. Expect to fix small things on first contact (a Caddy option name, a volume permission); the logs will say which.
 
-## Backups (new: `backup`)
+## Backups, monitoring, alerts and updates (the `backup`, `monitor` services and `update.sh`)
 
-A cloud disk can disappear with its instance, and a copy made with `cp` while the server runs can be torn. `python -m orbz_server --config my.json backup <file>`
-uses SQLite's online backup (consistent while the server is writing), checks the copy, writes it under a temporary name and renames it,
-with owner-only permissions. Example nightly job:
+All three are part of `docker compose up`; settings are in `.env` (see `.env.example`).
 
-    17 3 * * *  orbz  python3 -m orbz_server --config /etc/orbz-server.json backup /var/backups/orbz/orbz-$(date +\%a).sqlite
+**Scheduled backups.** The `backup` service runs `backup-schedule`: every night at `BACKUP_HOUR` (UTC, default 3) it writes a consistent copy of the database
+with SQLite's online backup (safe while the server writes; checked, flushed, renamed into place, owner-only) to the `orbz-backups` volume, keeps the newest
+`BACKUP_KEEP` daily files (14) and `BACKUP_KEEP_WEEKLY` Sunday files (8), and raises an alert if a backup fails. By hand: `docker compose exec orbz orbz-admin backup /data/backups/now.sqlite`.
+Restore: stop the server, put a file at `db_path` (`/data/orbz.sqlite`), start it. The volume lives on the same disk as the data, so also copy it off the droplet
+(`docker compose cp backup:/backups ./backups`, or the provider's object storage) or enable the droplet's own backups; this is the part no script here can do for you.
+Without Docker: `python3 -m orbz_server --config my.json backup-schedule --dir /var/backups/orbz` as a service, or the one-line `backup` in a cron job.
 
-(seven rotating files), then copy that folder to Object Storage or S3 with the provider's command line tool. Restore by stopping the server and putting the file at `db_path`.
+**Monitoring and alerts.** The `monitor` service checks every minute: the public site over TLS (and how many days the certificate has left, alerting under 14),
+the server on its internal address, free disk space (under 10 %), and the age of the newest backup (over 36 h). A problem alerts after 3 failed rounds in a row, repeats
+every 12 hours while it lasts, and sends one "recovered" message. Where alerts go (any combination; with none, they are only in `docker compose logs monitor backup`):
+* `ALERT_WEBHOOK`: a Slack or Discord incoming-webhook URL (`ALERT_WEBHOOK_FORMAT=json`), or an ntfy topic URL (`plain`);
+* `ALERT_EMAIL` with the `SMTP_*` settings;
+* `HEARTBEAT_URL`: a dead-man's-switch such as healthchecks.io, pinged after every good round (and `/fail` after a bad one). This is the one that also tells you when the
+  whole droplet is down, which nothing running on that droplet can report.
+Test the path: `docker compose exec orbz orbz-admin alert "test" "hello"`.
+
+**Automatic updates.** `deploy/update.sh` (run by hand, or daily by `orbz-update.timer`) takes a backup, updates, waits up to `UPDATE_WAIT_SECONDS` (180) for the server to report healthy and
+otherwise puts the previous images back and alerts you; it alerts on success as well. Two modes:
+* `ORBZ_IMAGE` empty (default): the image is built from this folder; the script runs `git pull --ff-only` (if it is a git checkout) and rebuilds with fresh base images.
+* `ORBZ_IMAGE=ghcr.io/<you>/orbz-server:latest`: pulls that published image (and `caddy:2`). The CI workflow's `image` job builds and pushes it (linux/amd64 and arm64;
+  tags `latest`, the version tag and the commit) to GitHub's container registry on every push to `main`/`master` and on version tags; make the package public, or `docker login ghcr.io` on the droplet.
+  Pin a version tag instead of `latest` if you want to choose when to update.
+Install the timer: `sudo cp orbz-update.service orbz-update.timer /etc/systemd/system/` (edit the paths in the service), `sudo systemctl enable --now orbz-update.timer`.
+Rollback means "previous image, same data": a release that changes the database layout in a way old code cannot read is the case this cannot repair, which is what the backup taken
+first is for.
+
+Tested here: the retention, scheduling, alert state machine (fail-after, repeat, recovery), webhook and mail formats, and the monitor's checks against a local TLS server
+(`server/tests/test_ops.py`, 21 tests); `update.sh` with a fake `docker` for the success, failed-update/rollback, lock and backup-first paths
+(`server/tests/test_update_script.py`, 4 tests); `docker compose config` accepting the file. **Not run:** the image build, Caddy, the GHCR push, a real webhook or mail
+server, systemd. Expect a first-contact fix or two.
 
 ## If you still want a managed database
 
@@ -202,4 +234,4 @@ I looked at what it would take and recommend against it, but here is the size of
 ## What I did not verify
 
 I could not create an Oracle or AWS account here. Everything about the clouds comes from their documentation pages (linked) and, where marked, my own knowledge.
-Not run: the server on aarch64 or Python 3.8-3.10, a certbot issue, the firewall rules, a join through a real cloud NAT. The server numbers above are measured on the build machine, not on a micro VM.
+Not run: the server on aarch64 or Python older than 3.12, a certbot issue, the firewall rules, a join through a real cloud NAT. The server numbers above are measured on the build machine, not on a micro VM.

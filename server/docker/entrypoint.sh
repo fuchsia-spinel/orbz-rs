@@ -32,6 +32,14 @@ cfg = {
     # the reverse proxy (the only thing that can reach the HTTPS port) says who the player is
     "trust_proxy_header": os.environ.get("ORBZ_TRUST_PROXY_HEADER", "X-Forwarded-For"),
 }
+# mail: password resets, the admin page's one-time codes, and alerts by email
+if os.environ.get("ORBZ_SMTP_HOST"):
+    cfg["smtp_host"] = os.environ["ORBZ_SMTP_HOST"]
+    cfg["smtp_port"] = int(os.environ.get("ORBZ_SMTP_PORT", "587"))
+    cfg["smtp_starttls"] = os.environ.get("ORBZ_SMTP_STARTTLS", "1") not in ("0", "false", "no")
+    cfg["smtp_user"] = os.environ.get("ORBZ_SMTP_USER", "")
+    cfg["smtp_password"] = os.environ.get("ORBZ_SMTP_PASSWORD", "")
+    cfg["mail_from"] = os.environ.get("ORBZ_MAIL_FROM", "")
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump(cfg, f, indent=2)
     f.write("\n")

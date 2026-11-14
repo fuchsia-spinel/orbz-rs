@@ -135,6 +135,7 @@ extern "system" {
     fn CreateBitmap(w: i32, h: i32, planes: u32, bpp: u32, bits: *const u8) -> isize;
     fn DeleteObject(o: isize) -> i32;
     fn GetStockObject(i: i32) -> isize;
+    fn GetDeviceCaps(dc: isize, index: i32) -> i32;
     fn StretchDIBits(dc: isize, xd: i32, yd: i32, wd: i32, hd: i32, xs: i32, ys: i32, ws: i32, hs: i32, bits: *const u8, info: *const BitmapInfoHeader, usage: u32, rop: u32) -> i32;
 }
 #[link(name = "kernel32")]
@@ -381,6 +382,10 @@ impl Presenter {
                     if let Some(f) = frame.as_mut() {
                         let t0 = Instant::now();
                         to_bgra(f.pixels(), &job.pixels);
+                        if let Some(lut) = crate::display::lut() {
+                            // brightness (the scripts' videoSetGammaCorrection); nothing to do at the default
+                            crate::display::apply(f.pixels(), &lut);
+                        }
                         let t1 = Instant::now();
                         let v = job.view;
                         // SAFETY: the window handle outlives this thread (it is joined before the window is destroyed)
@@ -518,6 +523,7 @@ pub fn run(it: &mut Interp, entry: &str) -> i32 {
         }
         // the scripts read the saved video mode when they create the canvas
         it.exec_file(entry);
+        crate::display::load_prefs(it);
         let mode = ds.0.borrow().current.clone();
         ds.0.borrow_mut().pending = false;
         let mut canvas = orbz_gui::canvas::gui(it).0.borrow().screen;
@@ -529,6 +535,12 @@ pub fn run(it: &mut Interp, entry: &str) -> i32 {
         }
         let mut view = apply_window(hwnd, canvas, mode.fullscreen, desktop);
         ShowWindow(hwnd, SW_SHOW);
+        {
+            // the monitor's refresh rate paces the frames when vertical sync is on (VREFRESH = 116)
+            let dc = GetDC(hwnd);
+            crate::display::set_refresh_rate(GetDeviceCaps(dc, 116));
+            ReleaseDC(hwnd, dc);
+        }
 
         let start = Instant::now();
         let mut fe = Frontend::default();
@@ -701,10 +713,12 @@ pub fn run(it: &mut Interp, entry: &str) -> i32 {
             }
             // no sleeping: Windows rounds a 1 ms sleep up to a whole timer tick (up to ~15 ms), which alone
             // would cap the frame rate; wait only when a frame came out faster than the display needs
+            // (6 ms, or the monitor's refresh period with vertical sync on)
+            let period = crate::display::frame_period();
             let spent = frame_start.elapsed();
-            if spent < Duration::from_micros(6_000) {
+            if spent < period {
                 let t_s = Instant::now();
-                while frame_start.elapsed() < Duration::from_micros(6_000) {
+                while frame_start.elapsed() < period {
                     std::hint::spin_loop();
                 }
                 prof[1] += t_s.elapsed().as_secs_f64();

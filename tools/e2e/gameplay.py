@@ -9,6 +9,7 @@ It starts two single-player challenges and puts the ball in the way of things, t
   accelerator       the ball is held at the accelerator, then leaves along its forward axis at `power` m/s
   teleportal        the ball reappears at the linked portal after ~1.2 s and leaves at 35 m/s along its forward axis
   building (TSStatic) a ball fired at the hull bounces back instead of flying through
+  magnet            a ball fired at a repelling magnet is slowed; the same shot with the ball de-magnetized is not
 Object ids are those of the stock courses (challenge 1 = w0_z1, challenge 3); a different install prints SKIP, not FAIL.
 Exit status 0 = every check passed or was skipped."""
 import argparse, math, re, subprocess, sys, tempfile, os
@@ -126,6 +127,29 @@ def main():
     else:
         vx = [vec(field(l, "vel"))[0] for l in L if l.startswith("b t=")]
         check("a ball fired at a building bounces back", any(x < -5 for x in vx), "x velocity went from %.0f to %.0f" % (vx[0], min(vx)))
+    # magnets: the same shot straight at a repelling magnet, with the ball magnetic and then de-magnetized (what the
+    # De-Magnetizer power-up does through applyMagneticForces(0)); only the first may be slowed down
+    ev = list(HELPERS)
+    ev += ['function gpMag(%m,%on,%tag){ %c=ClientGroup.getObject(0); %p=%m.getPosition(); %c.Ball.applyMagneticForces(%on); %c.Ball.setTransform(VectorAdd(%p,"-14 0 0") SPC "1 0 0 0"); %c.Ball.freeze(0); %c.Ball.setVelocity("25 0 0"); }']
+    ev += ['echo("GP have mag=" @ isObject(2077) @ " db=" @ 2077.getDataBlock().getName() @ " pos=" @ 2077.getPosition() @ " force=" @ 2077.magnetForce);']
+    ev += ['gpMag(2077,1,"on");']
+    for i in range(6):
+        ev += ["@wait 80", 'gpS("on");']
+    ev += ['gpMag(2077,0,"off");']
+    for i in range(6):
+        ev += ["@wait 80", 'gpS("off");']
+    L = run(a.exe, a.game, 7, ev)
+    have = next((l for l in L if l.startswith("have")), "")
+    if "mag=1" not in have or "MagnetRepelTarget" not in have:
+        skip("magnet", "not the stock w3_z4 course (challenge 8): " + have)
+    else:
+        def vx_at(tag, i):
+            sm = [l for l in L if l.startswith(tag + " t=")]
+            return vec(field(sm[i], "vel"))[0], vec(field(sm[i], "ball"))[0]
+        on_v, on_x = vx_at("on", 5)
+        off_v, off_x = vx_at("off", 5)
+        check("a repelling magnet slows a ball flying at it, and a de-magnetized ball is not slowed", off_v > 24 and on_v < off_v - 2 and on_x < off_x - 0.3,
+              "after 0.5 s: magnetic vx %.1f at x %.1f, de-magnetized vx %.1f at x %.1f" % (on_v, on_x, off_v, off_x))
     print("%d passed, %d failed" % (sum(results), len(results) - sum(results)))
     sys.exit(0 if all(results) else 1)
 

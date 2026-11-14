@@ -1,14 +1,15 @@
 # Public side of the Orbz server: Caddy gets and renews the Let's Encrypt certificate for $DOMAIN, speaks TLS to the game
 # and to browsers on 443, and passes everything to the server over TLS again (the server has no plain-HTTP listener, and the
 # link is checked against the server's own CA). Caddy sets X-Forwarded-For to the real client address (it replaces whatever
-# the client sent), which the server uses for rate limits and for the master's "is this host really at that address" checks.
+# the client sent), which the server uses for rate limits (an IPv6 visitor counts as its /64) and for the master's "is this host
+# really at that address" checks. Caddy listens on every address of the machine, IPv6 included, when it runs on the host network.
 {
 	email {$ACME_EMAIL}
 }
 
 {$DOMAIN} {
 	encode zstd gzip
-	reverse_proxy https://orbz:8443 {
+	reverse_proxy https://127.0.0.1:8443 {
 		transport http {
 			tls_trust_pool file /orbz-tls/ca.pem
 			tls_server_name orbz

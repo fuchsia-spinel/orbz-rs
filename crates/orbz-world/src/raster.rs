@@ -127,6 +127,8 @@ pub trait GpuBackend {
     fn describe(&self) -> String;
     /// Pipelined readback: the returned picture is the previous frame's, but the CPU no longer waits for the GPU.
     fn set_async_readback(&mut self, _on: bool) {}
+    /// Hands textures to the graphics card ahead of the frame that first draws them (a few at a time, during loading).
+    fn preload(&mut self, _textures: &[&Texture]) {}
 }
 
 /// A world-space triangle recorded for the GPU.

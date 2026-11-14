@@ -5,6 +5,8 @@ import os
 import secrets
 import threading
 
+from .ipaddr import net_key
+
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1          # 16 MiB, ~50 ms
 _hash_slots = threading.BoundedSemaphore(4)            # unauthenticated requests must not be able to pin every core
 
@@ -92,13 +94,14 @@ class Throttle:
         self.db = db
 
     def count(self, kind, key, window, now):
+        key = net_key(key)                              # an IPv6 client is counted as its /64
         return self.db.scalar("SELECT COUNT(*) FROM throttle WHERE kind = ? AND k = ? AND ts >= ?", (kind, key, now - window), 0)
 
     def limited(self, kind, key, maximum, window, now):
         return self.count(kind, key, window, now) >= maximum
 
     def hit(self, kind, key, now):
-        self.db.x("INSERT INTO throttle (kind, k, ts) VALUES (?,?,?)", (kind, key, now))
+        self.db.x("INSERT INTO throttle (kind, k, ts) VALUES (?,?,?)", (kind, net_key(key), now))
 
     def purge(self, now):
         self.db.x("DELETE FROM throttle WHERE ts < ?", (now - 86400,))

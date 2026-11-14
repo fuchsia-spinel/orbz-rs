@@ -164,19 +164,28 @@ impl Terrain {
     /// Bakes the sun's shadow into one value per grid point (255 = fully lit), softened over neighbours.
     pub fn bake_shadows(&mut self, occluders: &Occluders, to_sun: V3) {
         let mut raw = vec![255u8; BLOCK * BLOCK];
-        {
-            let sun = Sun { to_sun, occluders, terrain: Some(&*self) };
-            // surface points are nudged up a little so a slope doesn't shade itself
-            for y in 0..BLOCK {
-                for x in 0..BLOCK {
-                    let h = self.heights[y * BLOCK + x] as f32 * (1.0 / 32.0);
-                    let p = v3(self.origin.x + x as f32 * self.square, self.origin.y + y as f32 * self.square, self.origin.z + h + 0.4);
-                    if !sun.lit(p) {
-                        raw[y * BLOCK + x] = 0;
-                    }
+        self.shadow_rows(occluders, to_sun, &mut raw, 0, BLOCK);
+        self.finish_shadows(&raw);
+    }
+
+    /// The first stage of [`Terrain::bake_shadows`] for the grid rows `y0..y1`, so a caller can spread the work over frames:
+    /// `raw` starts as `BLOCK * BLOCK` bytes of 255 and the rows are filled in any order.
+    pub fn shadow_rows(&self, occluders: &Occluders, to_sun: V3, raw: &mut [u8], y0: usize, y1: usize) {
+        let sun = Sun { to_sun, occluders, terrain: Some(self) };
+        // surface points are nudged up a little so a slope doesn't shade itself
+        for y in y0..y1.min(BLOCK) {
+            for x in 0..BLOCK {
+                let h = self.heights[y * BLOCK + x] as f32 * (1.0 / 32.0);
+                let p = v3(self.origin.x + x as f32 * self.square, self.origin.y + y as f32 * self.square, self.origin.z + h + 0.4);
+                if !sun.lit(p) {
+                    raw[y * BLOCK + x] = 0;
                 }
             }
         }
+    }
+
+    /// The second stage: softens `raw` over the neighbours and keeps it as the block's baked shadow.
+    pub fn finish_shadows(&mut self, raw: &[u8]) {
         let mut out = vec![255u8; BLOCK * BLOCK];
         for y in 0..BLOCK {
             for x in 0..BLOCK {

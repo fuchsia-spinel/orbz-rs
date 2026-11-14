@@ -9,10 +9,12 @@ pub mod app;
 pub mod browse;
 pub mod coursehash;
 pub mod crypto;
+pub mod display;
 pub mod frontend;
 pub mod netobj;
 pub mod state;
 pub mod sys;
+pub mod hitch;
 #[cfg(unix)]
 pub mod sdlwin;
 #[cfg(windows)]

@@ -31,6 +31,7 @@ import time
 from collections import OrderedDict, deque
 from urllib.parse import parse_qsl
 
+from .ipaddr import net_key
 from . import webassets
 
 log = logging.getLogger("orbz_server.web")
@@ -134,6 +135,21 @@ form.search button{padding:6px 12px;border:2px solid var(--edge);border-radius:3
 code{background:rgba(0,0,0,.4);padding:1px 5px;border-radius:3px}
 pre{background:rgba(0,0,0,.45);padding:10px 12px;border-radius:3px;overflow-x:auto}
 footer{max-width:1000px;margin:0 auto 30px;padding:0 16px;color:var(--dim);font-size:.82rem}
+.narrow{max-width:520px;margin-left:auto;margin-right:auto}
+.aform label{display:block;font-weight:bold;margin:.5em 0 .15em}
+.aform input[type=text],.aform input[type=password],.aform input[type=email],.aform textarea{width:100%;max-width:100%;padding:7px 9px;border:2px solid var(--edge);border-radius:3px;background:#fff;color:#000;font:inherit}
+.aform button{padding:7px 16px;border:2px solid var(--edge);border-radius:3px;background:var(--edge);color:#fff;font:inherit;font-weight:bold;cursor:pointer;margin-top:6px}
+.aform button:hover{background:#f03a3a}
+.aform.inline{display:inline-block;margin:0 6px 4px 0}.aform.inline button{margin:0;padding:3px 10px;font-size:.9rem}
+.aform.inline input[type=text]{width:12em;padding:4px 8px}
+.aform.danger button{background:#7a0c0c}
+.aform .small{display:block}
+.subnav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.subnav a{padding:5px 12px;color:var(--ink);border:2px solid var(--edge);border-radius:3px;text-decoration:none;background:rgba(0,0,0,.25)}
+.subnav a[aria-current]{background:var(--edge);color:#fff}.subnav .grow{flex:1}
+.notice{margin:.6em 0;padding:8px 12px;border:2px solid #3aa655;border-radius:3px;background:rgba(58,166,85,.2)}
+.notice.bad{border-color:var(--edge);background:rgba(214,40,40,.25)}
+td.acts{white-space:nowrap}
 @media (max-width:640px){header img.logo{height:60px}nav{margin-left:0}body{background-attachment:scroll}.panel{padding:12px}}
 """
 
@@ -217,7 +233,7 @@ class Web:
         with self._lock:
             if len(self._hits) > 20000:
                 self._hits = {k: d for k, d in self._hits.items() if d and t - d[-1] < 60}
-            d = self._hits.setdefault(ip, deque())
+            d = self._hits.setdefault(net_key(ip), deque())
             while d and t - d[0] >= 60:
                 d.popleft()
             if len(d) >= limit:

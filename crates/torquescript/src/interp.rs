@@ -782,10 +782,22 @@ impl Interp {
         let mut matching = true;
         for comp in rel.split('/').filter(|c| !c.is_empty()) {
             let exact = cur.join(comp);
-            if matching && !exact.exists() {
-                let hit = std::fs::read_dir(&cur)
-                    .ok()
-                    .and_then(|rd| rd.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(comp)).map(|e| e.path()));
+            if matching {
+                // the spelling that is on disk wins, also on a file system that ignores case (macOS, Windows), where
+                // `common` would "exist" as `COMMON` and the path would otherwise come back spelled as asked
+                let mut hit: Option<PathBuf> = None;
+                if let Ok(rd) = std::fs::read_dir(&cur) {
+                    for e in rd.flatten() {
+                        let name = e.file_name().to_string_lossy().into_owned();
+                        if name == comp {
+                            hit = Some(e.path());
+                            break;
+                        }
+                        if hit.is_none() && name.eq_ignore_ascii_case(comp) {
+                            hit = Some(e.path());
+                        }
+                    }
+                }
                 match hit {
                     Some(p) => {
                         cur = p;

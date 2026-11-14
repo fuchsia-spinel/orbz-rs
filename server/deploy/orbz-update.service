@@ -1,0 +1,10 @@
+[Unit]
+Description=Update the Orbz server containers (with backup and rollback)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# set to where the compose file is
+WorkingDirectory=/opt/orbz-rs/server/deploy
+ExecStart=/opt/orbz-rs/server/deploy/update.sh

@@ -67,6 +67,7 @@ pub const UNPACK_ALIGNMENT: GLenum = 0x0CF5;
 pub const VENDOR: GLenum = 0x1F00;
 pub const RENDERER: GLenum = 0x1F01;
 pub const VERSION: GLenum = 0x1F02;
+pub const EXTENSIONS: GLenum = 0x1F03;
 pub const MAX_TEXTURE_IMAGE_UNITS: GLenum = 0x8872;
 
 macro_rules! gl_functions {
@@ -81,7 +82,15 @@ macro_rules! gl_functions {
             pub fn load(get: &dyn Fn(&str) -> *const c_void) -> Result<Gl, String> {
                 Ok(Gl {
                     $( $name: {
-                        let p = get(concat!("gl", stringify!($name)));
+                        let mut p = get(concat!("gl", stringify!($name)));
+                        if p.is_null() {
+                            // drivers of the OpenGL 2 era (and Apple's legacy 2.1 context) export framebuffer objects and
+                            // the like only under their extension names
+                            p = get(concat!("gl", stringify!($name), "EXT"));
+                        }
+                        if p.is_null() {
+                            p = get(concat!("gl", stringify!($name), "ARB"));
+                        }
                         if p.is_null() {
                             return Err(format!("OpenGL entry point gl{} is missing", stringify!($name)));
                         }
@@ -166,4 +175,34 @@ gl_functions! {
     GetString(GLenum) -> *const u8;
     GetIntegerv(GLenum, *mut GLint);
     Finish();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "system" fn dummy() {}
+
+    /// A driver that exports the framebuffer functions only under their extension names still loads.
+    #[test]
+    fn framebuffer_functions_load_under_their_extension_names() {
+        let p = dummy as *const c_void;
+        let get = |name: &str| -> *const c_void {
+            let fbo = name.contains("Framebuffer") || name.contains("Renderbuffer");
+            if fbo {
+                if name.ends_with("EXT") { p } else { std::ptr::null() }
+            } else {
+                p
+            }
+        };
+        assert!(Gl::load(&get).is_ok());
+    }
+
+    #[test]
+    fn a_missing_function_is_still_an_error() {
+        let p = dummy as *const c_void;
+        let get = |name: &str| -> *const c_void { if name.starts_with("glDrawArrays") { std::ptr::null() } else { p } };
+        let e = Gl::load(&get).err().unwrap();
+        assert!(e.contains("DrawArrays"), "{}", e);
+    }
 }

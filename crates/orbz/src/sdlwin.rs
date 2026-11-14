@@ -47,6 +47,19 @@ impl Win {
         (w, h)
     }
 
+    /// Size and refresh rate of the monitor the window is on now (it may have been moved to another one).
+    fn monitor(&self) -> Option<((i32, i32), i32)> {
+        let mut dm = s::DisplayMode { format: 0, w: 0, h: 0, refresh_rate: 0, driverdata: std::ptr::null_mut() };
+        // SAFETY: a live window and a valid out-pointer
+        unsafe {
+            let i = (self.sdl.get_window_display_index)(self.window);
+            if i >= 0 && (self.sdl.get_desktop_display_mode)(i, &mut dm) == 0 && dm.w > 0 {
+                return Some(((dm.w, dm.h), dm.refresh_rate));
+            }
+        }
+        None
+    }
+
     /// Window size, position and full-screen state for a mode; returns where the canvas goes.
     fn apply_mode(&mut self, canvas: (i32, i32), fullscreen: bool) -> View {
         // SAFETY: plain SDL calls on our window
@@ -88,6 +101,16 @@ impl Win {
             let mut r = s::Rect { x: view.ox, y: view.oy, w: view.w, h: view.h };
             (self.sdl.upper_blit_scaled)(src, std::ptr::null(), dst, &mut r);
             (self.sdl.free_surface)(src);
+            if let Some(lut) = crate::display::lut() {
+                // brightness: the window's own pixels (what the picture was just scaled into), 32 bits each
+                let raw = &*(dst as *const s::SurfaceRaw);
+                if !raw.pixels.is_null() && raw.pitch >= raw.w * 4 {
+                    for y in 0..raw.h.max(0) as usize {
+                        let row = std::slice::from_raw_parts_mut((raw.pixels as *mut u8).add(y * raw.pitch as usize), raw.w as usize * 4);
+                        crate::display::apply(row, &lut);
+                    }
+                }
+            }
             (self.sdl.update_window_surface)(self.window);
         }
     }
@@ -163,10 +186,15 @@ pub fn run(it: &mut Interp, entry: &str) -> Result<i32, String> {
     ds.0.borrow_mut().desktop = desktop;
     // the scripts read the saved video mode when they create the canvas
     it.exec_file(entry);
+    crate::display::load_prefs(it);
+    crate::display::set_refresh_rate(dm.refresh_rate);
     let mode = ds.0.borrow().current.clone();
     ds.0.borrow_mut().pending = false;
     let mut canvas = orbz_gui::canvas::gui(it).0.borrow().screen;
     let mut win = open(sdl, canvas, mode.fullscreen)?;
+    if let Some((_, hz)) = win.monitor() {
+        crate::display::set_refresh_rate(hz);
+    }
     let mut view = win.apply_mode(canvas, mode.fullscreen);
     // SAFETY: plain SDL call
     unsafe { (sdl.start_text_input)() };
@@ -186,8 +214,10 @@ pub fn run(it: &mut Interp, entry: &str) -> Result<i32, String> {
     let mut last_abs = (view.cw / 2, view.ch / 2);
     let mut code = 0;
     let mut ev = s::Event::new();
+    let mut ph = crate::hitch::Phases::new();
     'main: loop {
         let frame_start = Instant::now();
+        ph.begin();
         // the scripts changed the video mode (options dialog, alt-enter)
         if ds.0.borrow().pending {
             let m = {
@@ -197,6 +227,11 @@ pub fn run(it: &mut Interp, entry: &str) -> Result<i32, String> {
             };
             canvas = orbz_gui::canvas::gui(it).0.borrow().screen;
             view = win.apply_mode(canvas, m.fullscreen);
+            // the window may sit on another monitor now: its size is what the mode list offers, its rate paces vertical sync
+            if let Some((size, hz)) = win.monitor() {
+                ds.0.borrow_mut().desktop = size;
+                crate::display::set_refresh_rate(hz);
+            }
             surf = orbz_gfx::Surface::new(canvas.0 as usize, canvas.1 as usize);
             last_abs = (view.cw / 2, view.ch / 2);
         }
@@ -257,9 +292,13 @@ pub fn run(it: &mut Interp, entry: &str) -> Result<i32, String> {
             }
         }
 
+        ph.mark("window events");
         netobj::pump(it);
+        ph.mark("network");
         it.advance_time(start.elapsed().as_millis() as u64);
+        ph.mark("scripts");
         orbz_gui::canvas::tick(it);
+        ph.mark("gui tick");
         if it.quit {
             break;
         }
@@ -291,9 +330,14 @@ pub fn run(it: &mut Interp, entry: &str) -> Result<i32, String> {
             // SAFETY: a cursor made by SDL
             unsafe { (sdl.set_cursor)(cur) };
         }
+        ph.mark("cursor");
         orbz_gui::render::render(it, &gui, &mut surf);
+        ph.mark("drawing");
         orbz_game::tick(it);
+        ph.mark("game tick");
         win.present(&surf.img.data, canvas, &mut view);
+        ph.mark("present");
+        ph.end(start.elapsed().as_secs_f64(), "");
         fps_frames += 1;
         if perf_log {
             let whole = frame_start.elapsed();
@@ -311,10 +355,12 @@ pub fn run(it: &mut Interp, entry: &str) -> Result<i32, String> {
             fps_frames = 0;
             fps_since = Instant::now();
         }
-        // a frame that came out faster than the display needs waits for the rest of its 6 ms
+        // a frame that came out faster than the display needs waits for the rest of its period (6 ms, or the refresh
+        // period of the monitor with vertical sync on)
+        let period = crate::display::frame_period();
         let spent = frame_start.elapsed();
-        if spent < Duration::from_micros(6_000) {
-            std::thread::sleep(Duration::from_micros(6_000) - spent);
+        if spent < period {
+            std::thread::sleep(period - spent);
         }
     }
     if relative_on {

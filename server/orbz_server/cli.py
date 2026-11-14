@@ -30,19 +30,24 @@ def cmd_serve(a):
         return 2
     from .app import App
     from .httpd import TlsServer
+    from .ipaddr import listen_host, url_host
     try:
         app = App(cfg)
     except OSError as exc:
         print("cannot open the UDP port %s:%d for master verification: %s" % (cfg.udp_bind_host, cfg.udp_port, exc), file=sys.stderr)
         return 2
+    host = listen_host(cfg.bind_host)
     try:
-        srv = TlsServer(app, ctx, cfg.bind_host, cfg.https_port)
+        srv = TlsServer(app, ctx, host, cfg.https_port)
     except OSError as exc:
-        print("cannot listen on https://%s:%d: %s" % (cfg.bind_host, cfg.https_port, exc), file=sys.stderr)
+        print("cannot listen on https://%s:%d: %s" % (url_host(host), cfg.https_port, exc), file=sys.stderr)
         return 2
     app.start()
-    log.info("orbz-server %s: https://%s:%d (TLS 1.2+), master verification on udp/%d, database %s", __version__,
-             cfg.bind_host, cfg.https_port, app.verifier.port, cfg.db_path)
+    if app.admin is not None:
+        app.admin.announce()
+    log.info("orbz-server %s: https://%s:%d (TLS 1.2+, %s), master verification on udp/%d, database %s", __version__,
+             url_host(host), cfg.https_port, "IPv6 and IPv4" if host == "::" else "IPv6 only" if ":" in host else "IPv4 only",
+             app.verifier.port, cfg.db_path)
 
     def stop(*_):
         threading.Thread(target=srv.shutdown, daemon=True).start()
@@ -277,23 +282,47 @@ def cmd_admin(a):
     return 0
 
 
+def cmd_admin_web(a):
+    """admin-web setup-code | reset | status: the administrator of the /admin page (see adminweb.py)."""
+    db, cfg = _db(a)
+    from .adminweb import AdminWeb
+
+    class _Stub:                                   # AdminWeb only needs these from the app when used like this
+        pass
+    app = _Stub()
+    app.cfg, app.db, app.web, app.throttle, app.now = cfg, db, None, None, time.time
+    from .rank import RankService
+    app.rank = RankService(db, cfg, None, None)
+    adm = AdminWeb(app)
+    if a.action == "setup-code":
+        if adm.has_admin():
+            print("an administrator already exists (run `admin-web reset` first to set it up again)", file=sys.stderr)
+            return 1
+        print(adm.setup_code() if cfg.admin_setup_code_required else "(no setup code is needed: admin_setup_code_required is off)")
+    elif a.action == "reset":
+        adm.reset()
+        print("done: the administrator and all admin sessions were removed; open /admin to set it up again")
+    else:
+        row = db.one("SELECT name, email, last_login FROM admin_user WHERE id = 1")
+        print("administrator: %s <%s>, last sign-in %s" % (row["name"], row["email"],
+              time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(row["last_login"])) if row["last_login"] else "never") if row else "no administrator yet")
+    return 0
+
+
 # ---------------------------------------------------------------------------- backup
-def cmd_backup(a):
-    """A consistent copy of the live database (SQLite's online backup, safe while the server runs), written to a temporary
-    name, flushed and renamed so a half-written file is never mistaken for a backup. Owner-only permissions."""
+def make_backup(db_path, dest):
+    """Write a consistent copy of the live database to `dest` (SQLite's online backup: safe while the server runs). It goes to a
+    temporary name, is checked, flushed and renamed, so a half-written file is never mistaken for a backup. Owner-only."""
     import sqlite3
-    cfg = C.load(a.config)
-    if not os.path.exists(cfg.db_path):
-        print("no database at %s" % cfg.db_path, file=sys.stderr)
-        return 1
-    dest = os.path.abspath(a.file)
-    if os.path.abspath(cfg.db_path) == dest:
-        print("the backup must not overwrite the database", file=sys.stderr)
-        return 1
+    if not os.path.exists(db_path):
+        raise FileNotFoundError("no database at %s" % db_path)
+    dest = os.path.abspath(dest)
+    if os.path.abspath(db_path) == dest:
+        raise ValueError("the backup must not overwrite the database")
     tmp = dest + ".part"
     if os.path.exists(tmp):
         os.remove(tmp)
-    src = sqlite3.connect("file:%s?mode=ro" % cfg.db_path.replace("?", "%3f").replace("#", "%23"), uri=True, timeout=30)
+    src = sqlite3.connect("file:%s?mode=ro" % db_path.replace("?", "%3f").replace("#", "%23"), uri=True, timeout=30)
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.close(fd)
@@ -313,8 +342,38 @@ def cmd_backup(a):
     with open(tmp, "rb") as f:
         os.fsync(f.fileno())
     os.replace(tmp, dest)
+    return dest
+
+
+def cmd_backup(a):
+    cfg = C.load(a.config)
+    try:
+        dest = make_backup(cfg.db_path, a.file)
+    except (FileNotFoundError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
     print("wrote %s (%d bytes)" % (dest, os.path.getsize(dest)))
     return 0
+
+
+def cmd_backup_schedule(a):
+    """Nightly backups with retention (see ops.py): `backup-schedule --dir DIR [--hour H] [--once]`."""
+    from . import ops
+    cfg = C.load(a.config)
+    return ops.backup_schedule(cfg, a.dir, hour=a.hour, keep_daily=a.keep, keep_weekly=a.keep_weekly, once=a.once, alerter=ops.alerter_from_args(cfg, a))
+
+
+def cmd_alert(a):
+    """Send one alert through the configured webhook / email (used by deploy/update.sh)."""
+    from . import ops
+    cfg = C.load(a.config)
+    return 0 if ops.alerter_from_args(cfg, a).send(a.subject, a.body) else 1
+
+
+def cmd_monitor(a):
+    """Health checks with alerts (see ops.py)."""
+    from . import ops
+    return ops.monitor(C.load(a.config), a)
 
 
 # ---------------------------------------------------------------------------- web site artwork
@@ -408,9 +467,52 @@ def main(argv=None):
     ad.add_argument("--password-stdin", action="store_true")
     ad.set_defaults(fn=cmd_admin)
 
+    aw = sub.add_parser("admin-web", help="the /admin page's administrator: show the first-time setup code, reset, status")
+    aw.add_argument("action", choices=["setup-code", "reset", "status"])
+    aw.set_defaults(fn=cmd_admin_web)
+
     bk = sub.add_parser("backup", help="write a consistent copy of the database (safe while the server is running)")
     bk.add_argument("file")
     bk.set_defaults(fn=cmd_backup)
+
+    def alert_args(p):
+        p.add_argument("--webhook", default=os.environ.get("ORBZ_ALERT_WEBHOOK", ""), help="URL that gets a POST for every alert (Slack/Discord/ntfy/anything)")
+        p.add_argument("--webhook-format", choices=["json", "plain"], default=os.environ.get("ORBZ_ALERT_WEBHOOK_FORMAT", "json"),
+                       help="json: {text, content, message} (Slack, Discord, ...); plain: the text as the body (ntfy)")
+        p.add_argument("--alert-email", default=os.environ.get("ORBZ_ALERT_EMAIL", ""), help="address for alerts (uses the smtp_* settings)")
+
+    bs = sub.add_parser("backup-schedule", help="back up the database every night, keep the newest ones, alert when a backup fails")
+    bs.add_argument("--dir", required=True)
+    bs.add_argument("--hour", type=int, default=int(os.environ.get("ORBZ_BACKUP_HOUR", "3")), help="UTC hour of the nightly backup")
+    bs.add_argument("--keep", type=int, default=int(os.environ.get("ORBZ_BACKUP_KEEP", "14")), help="daily backups to keep")
+    bs.add_argument("--keep-weekly", type=int, default=int(os.environ.get("ORBZ_BACKUP_KEEP_WEEKLY", "8")), help="Sunday backups to keep on top of those")
+    bs.add_argument("--once", action="store_true", help="make one backup now and exit")
+    alert_args(bs)
+    bs.set_defaults(fn=cmd_backup_schedule)
+
+    al = sub.add_parser("alert", help="send one alert message through the webhook / email settings")
+    al.add_argument("subject")
+    al.add_argument("body", nargs="?", default="")
+    alert_args(al)
+    al.set_defaults(fn=cmd_alert)
+
+    mo = sub.add_parser("monitor", help="check the site, certificate, disk and backups; alert by webhook and/or email")
+    mo.add_argument("--url", default=os.environ.get("ORBZ_MONITOR_URL", ""), help="the public address to check (default: public_url)")
+    mo.add_argument("--local-url", default=os.environ.get("ORBZ_MONITOR_LOCAL_URL", ""), help="the server's own address, certificate not checked")
+    mo.add_argument("--ca", default="", help="extra CA bundle (PEM) for the public address")
+    mo.add_argument("--backups", default=os.environ.get("ORBZ_MONITOR_BACKUPS", ""), help="folder of backups to watch")
+    mo.add_argument("--data", default=os.environ.get("ORBZ_MONITOR_DATA", ""), help="folder whose free space is watched (default: the database's)")
+    mo.add_argument("--interval", type=float, default=float(os.environ.get("ORBZ_MONITOR_INTERVAL", "60")))
+    mo.add_argument("--fail-after", type=int, default=3, help="consecutive failed checks before the first alert")
+    mo.add_argument("--repeat-hours", type=float, default=12.0, help="repeat an alert for a problem that persists")
+    mo.add_argument("--min-cert-days", type=float, default=14.0)
+    mo.add_argument("--min-disk-percent", type=float, default=10.0)
+    mo.add_argument("--max-backup-hours", type=float, default=36.0)
+    mo.add_argument("--heartbeat-url", default=os.environ.get("ORBZ_HEARTBEAT_URL", ""), help="a dead-man's-switch URL (healthchecks.io style): pinged after every good round, /fail after a bad one")
+    mo.add_argument("--state", default="", help="where alert state is kept (default: next to the database)")
+    mo.add_argument("--once", action="store_true", help="one round, print the result, exit 0 when everything is fine")
+    alert_args(mo)
+    mo.set_defaults(fn=cmd_monitor)
 
     wa = sub.add_parser("web-assets", help="copy the website's pictures and challenge/course catalogue from your Orbz game folder")
     wa.add_argument("game", help="the game folder (contains fps/)")

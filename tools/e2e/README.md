@@ -7,7 +7,7 @@ part of this repository, so they are not part of `cargo test`.
     export ORBZ_BIN=target/release/orbz
     export ORBZ_ROOTS=/path/to/coursepack:/path/to/orbz_scripts:/path/to/Orbz    # os.pathsep-separated, course pack first
 
-* `gameplay.py --exe orbz --game DIR [--game SCRIPTS]`: single-player, no master. Puts the ball in the way of a star target, a power-up, an accelerator, a teleportal and a building and checks what the scripts promise (needs the real game folder; prints SKIP for a different course set).
+* `gameplay.py --exe orbz --game DIR [--game SCRIPTS]`: single-player, no master. Puts the ball in the way of a star target, a power-up, an accelerator, a teleportal, a building and a magnet-repel target (compared against the same shot with the magnet effect removed) and checks what the scripts promise (needs the real game folder; prints SKIP for a different course set).
 * `e2e.py [mission]`: starts the real Python master, then a host game and a joining game. Both log in with an account name and
   password through the game's own validation script, the host opens a lobby (and is listed by the master), the second game
   queries the master's list and joins the listed game over the brokered path, the host starts a course and both players shoot

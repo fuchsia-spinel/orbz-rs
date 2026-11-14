@@ -65,6 +65,11 @@ pub fn tick(it: &mut Interp) {
         net::host_tick(it);
     }
     scene::tick(it);
+    // build the mission's scene (and bake its shadows) a few milliseconds per frame while the loading screen shows,
+    // so the first 3D frame does not have to
+    if scene::prepare(it, std::time::Duration::from_millis(6)) {
+        scene::warm_up(it);
+    }
     audio::tick(it);
 }
 

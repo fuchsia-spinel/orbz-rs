@@ -74,14 +74,39 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         self.close_connection = True
 
+    def _admin(self, method, body=b""):
+        admin = self.server.app.admin
+        if admin is None:
+            return self._send(404, "not found\n")
+        status, headers, data = admin.handle(method, self.path, self._client_ip(), self.headers, body)
+        self.send_response(status)
+        for k, v in headers:
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if method != "HEAD":
+            self.wfile.write(data)
+        self.close_connection = True
+
+    @staticmethod
+    def _is_admin(path):
+        p = path.split("?", 1)[0]
+        return p == "/admin" or p.startswith("/admin/")
+
     def do_GET(self):
         if self.path == "/healthz":
             self._send(200, "ok\n")
+        elif self._is_admin(self.path):
+            self._admin("GET")
         else:
             self._web("GET")
 
     def do_HEAD(self):
-        self._web("HEAD")
+        if self._is_admin(self.path):
+            self._admin("HEAD")         # answered like GET, without the body
+        else:
+            self._web("HEAD")
 
     def _drain(self, n):
         """Swallow an unwanted request body (bounded) so closing the socket does not reset the connection before the
@@ -102,6 +127,15 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", ""))
         except ValueError:
             return self._send(411, "Content-Length required\n")
+        if self._is_admin(path):
+            from .adminweb import MAX_BODY
+            if n < 0 or n > MAX_BODY:
+                self._drain(n)
+                return self._send(413, "too large\n")
+            raw = self.rfile.read(n)
+            if len(raw) != n:
+                return self._send(400, "bad request\n")
+            return self._admin("POST", raw)
         if path not in (PATH_RANK, PATH_MASTER):
             self._drain(n)
             return self._send(404, "not found\n")

@@ -48,6 +48,18 @@ pub struct SceneInner {
     pub light: Option<Light>,
     /// what the baked shadows were computed for: (interior count, terrain id)
     pub shadow_sig: Option<(usize, u64)>,
+    /// the bake of the shadows, when it is spread over several frames
+    shadow_job: Option<ShadowJob>,
+    /// `prepare`: whether the last pass finished, and the object count it saw
+    prep_done: bool,
+    prep_len: usize,
+    /// the terrain the hardware renderer was last warmed up for (once per mission)
+    warm_key: Option<u64>,
+    /// warm-up frames drawn for that mission so far, and the turn (degrees) the one being drawn looks at
+    warm_stage: u32,
+    warm_yaw: f32,
+    /// textures already handed to the graphics card by the warm-up
+    warm_tex: usize,
     pub meshes: HashMap<String, Option<Rc<InteriorMesh>>>,
     pub textures: HashMap<String, Option<Rc<Texture>>>,
     pub renderer: Option<Renderer>,
@@ -58,6 +70,9 @@ pub struct SceneInner {
     /// when the frame is too slow; follows the measured raster time
     pub scale: f32,
     pub raster_ms: f32,
+    /// hardware renderer: consecutive frames that were too slow / had room to spare (the picture size changes only after a run)
+    pub slow_run: u32,
+    pub fast_run: u32,
     pub missing: Vec<String>,
     pub visible_distance: f32,
     pub last_draw: HashMap<ObjId, u64>,
@@ -251,6 +266,35 @@ fn load_texture(it: &Interp, inner: &mut SceneInner, dir: &str, name: &str) -> O
     found
 }
 
+/// Reads the textures of the particle and splash datablocks now rather than when the first dust cloud, trail or splash
+/// appears (the first shot used to pay for the file read and decode). True when all are loaded or `deadline` has not passed.
+fn preload_effect_textures(it: &Interp, deadline: std::time::Instant) -> bool {
+    let mut paths: Vec<String> = Vec::new();
+    let mut ids: Vec<ObjId> = it.objects.iter().filter(|(_, o)| o.datablock).map(|(id, _)| *id).collect();
+    ids.sort_unstable();
+    for id in ids {
+        let Some(o) = it.objects.get(&id) else { continue };
+        let class = o.class.to_ascii_lowercase();
+        if !(class.contains("particle") || class.contains("splash")) {
+            continue;
+        }
+        for field in ["textureName", "texture"] {
+            let t = it.get_field(id, field).as_string();
+            if !t.trim().is_empty() {
+                paths.push(t.trim().to_string());
+            }
+        }
+    }
+    for p in paths {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        // already cached ones return at once
+        texture_by_path(it, &p);
+    }
+    true
+}
+
 /// A texture by its path without extension (`fps/data/textures/particles/dust1`).
 pub fn texture_by_path(it: &Interp, path: &str) -> Option<Rc<Texture>> {
     let sc = scene(it);
@@ -377,6 +421,33 @@ struct PropEntry {
 
 /// Bring the scene in line with the mission objects.
 pub fn sync(it: &Interp) {
+    sync_until(it, None);
+}
+
+/// Builds what the mission's objects need (terrain, interiors, sky, hulls) and bakes the sun's shadows, a few milliseconds per call:
+/// the scene used to be built all at once on the first frame that drew it, a stall of several hundred milliseconds. Returns true
+/// when everything is built. Called every frame while the mission loads, it finishes behind the loading screen.
+pub fn prepare(it: &Interp, budget: std::time::Duration) -> bool {
+    let n = it.objects.len();
+    {
+        // nothing to do until objects have been added since the last complete build
+        let sc = scene(it);
+        let inner = sc.0.borrow();
+        if inner.prep_done && inner.prep_len == n {
+            return true;
+        }
+    }
+    let deadline = std::time::Instant::now() + budget;
+    let done = sync_until(it, Some(deadline)) && preload_effect_textures(it, deadline);
+    let sc = scene(it);
+    let mut inner = sc.0.borrow_mut();
+    inner.prep_done = done;
+    inner.prep_len = n;
+    done
+}
+
+fn sync_until(it: &Interp, deadline: Option<std::time::Instant>) -> bool {
+    let over = || deadline.map(|d| std::time::Instant::now() >= d).unwrap_or(false);
     let sc = scene(it);
     let mut inner = sc.0.borrow_mut();
     // drop what no longer exists
@@ -403,6 +474,18 @@ pub fn sync(it: &Interp) {
             continue;
         }
         let class = o.class.to_ascii_lowercase();
+        let new = match class.as_str() {
+            "terrainblock" => inner.terrain.as_ref().map(|t| t.0 != id).unwrap_or(true),
+            "interiorinstance" => !inner.interiors.contains_key(&id),
+            "sky" => inner.sky.as_ref().map(|s| s.0 != id).unwrap_or(true),
+            "waterblock" => !inner.water.iter().any(|w| w.id == id),
+            "tsstatic" | "coursetarget" => !inner.statics.contains_key(&id),
+            "sun" => inner.light.is_none(),
+            _ => false,
+        };
+        if new && over() {
+            return false;
+        }
         match class.as_str() {
             "terrainblock" if inner.terrain.as_ref().map(|t| t.0 != id).unwrap_or(true) => {
                 let file = it.get_field(id, "terrainFile").as_string();
@@ -593,7 +676,7 @@ pub fn sync(it: &Interp) {
             _ => {}
         }
     }
-    bake_shadows(&mut inner);
+    bake_shadows(&mut inner, deadline)
 }
 
 /// The file of a `TSStatic`'s shape. Mission files say `~/data/shapes/...`; `~` is the mod folder (`fps`), whichever script happens
@@ -606,30 +689,72 @@ fn static_shape_file(it: &Interp, name: &str) -> String {
     }
 }
 
-/// Bakes the sun's shadows into the terrain and the interiors once the mission's objects are all in.
-fn bake_shadows(inner: &mut SceneInner) {
+/// Work in progress of [`bake_shadows`]: the terrain's rows, then the interiors one at a time.
+pub struct ShadowJob {
+    sig: (usize, u64),
+    occ: orbz_world::shadow::Occluders,
+    to_sun: V3,
+    raw: Vec<u8>,
+    row: usize,
+    terrain_done: bool,
+    todo: Vec<ObjId>,
+    spent: std::time::Duration,
+}
+
+/// Bakes the sun's shadows into the terrain and the interiors once the mission's objects are all in. With a `deadline` it works
+/// until then and picks up where it stopped on the next call; true when the bake is complete.
+fn bake_shadows(inner: &mut SceneInner, deadline: Option<std::time::Instant>) -> bool {
+    use std::time::Instant;
     if std::env::var_os("ORBZ_NO_SHADOWS").is_some() {
-        return;
+        return true;
     }
-    let Some(light) = inner.light.as_ref() else { return };
+    let Some(light) = inner.light.as_ref() else { return true };
     let sig = (inner.interiors.len(), inner.terrain.as_ref().map(|t| t.1.terrain.id).unwrap_or(0));
     if inner.shadow_sig == Some(sig) || (sig.0 == 0 && sig.1 == 0) {
-        return;
+        return true;
     }
-    let t0 = std::time::Instant::now();
+    let started = Instant::now();
+    let over = || deadline.map(|d| Instant::now() >= d).unwrap_or(false);
     let to_sun = -light.dir;
     let light = Light { dir: light.dir, color: light.color, ambient: light.ambient };
-    let tris: Vec<[V3; 3]> = inner.interiors.values().flat_map(|i| i.world_triangles()).collect();
-    let occ = orbz_world::shadow::Occluders::new(tris);
-    let t_occ = t0.elapsed();
-    if let Some((_, t)) = inner.terrain.as_mut() {
-        t.terrain.bake_shadows(&occ, to_sun);
+    let mut job = match inner.shadow_job.take() {
+        Some(j) if j.sig == sig => j,
+        _ => {
+            let tris: Vec<[V3; 3]> = inner.interiors.values().flat_map(|i| i.world_triangles()).collect();
+            let mut todo: Vec<ObjId> = inner.interiors.keys().copied().collect();
+            todo.sort_unstable_by(|a, b| b.cmp(a));
+            ShadowJob { sig, occ: orbz_world::shadow::Occluders::new(tris), to_sun, raw: vec![255u8; orbz_world::terrain::BLOCK * orbz_world::terrain::BLOCK], row: 0, terrain_done: false, todo, spent: Default::default() }
+        }
+    };
+    if !job.terrain_done {
+        if let Some((_, t)) = inner.terrain.as_mut() {
+            while job.row < orbz_world::terrain::BLOCK {
+                if over() {
+                    job.spent += started.elapsed();
+                    inner.shadow_job = Some(job);
+                    return false;
+                }
+                let y1 = (job.row + 8).min(orbz_world::terrain::BLOCK);
+                t.terrain.shadow_rows(&job.occ, job.to_sun, &mut job.raw, job.row, y1);
+                job.row = y1;
+            }
+            t.terrain.finish_shadows(&job.raw);
+        }
+        job.terrain_done = true;
     }
-    let t_terrain = t0.elapsed();
-    let sun = orbz_world::shadow::Sun { to_sun, occluders: &occ, terrain: inner.terrain.as_ref().map(|t| &t.1.terrain) };
-    for i in inner.interiors.values_mut() {
-        i.bake(&light, &sun);
+    while let Some(id) = job.todo.last().copied() {
+        if over() {
+            job.spent += started.elapsed();
+            inner.shadow_job = Some(job);
+            return false;
+        }
+        job.todo.pop();
+        let sun = orbz_world::shadow::Sun { to_sun: job.to_sun, occluders: &job.occ, terrain: inner.terrain.as_ref().map(|t| &t.1.terrain) };
+        if let Some(i) = inner.interiors.get_mut(&id) {
+            i.bake(&light, &sun);
+        }
     }
+    job.spent += started.elapsed();
     inner.shadow_sig = Some(sig);
     if std::env::var_os("ORBZ_DEBUG").is_some() {
         if let (Some(p), Some(t)) = (std::env::var_os("ORBZ_DUMP_SHADOW"), inner.terrain.as_ref()) {
@@ -639,7 +764,29 @@ fn bake_shadows(inner: &mut SceneInner) {
         }
         let dark = inner.terrain.as_ref().map(|t| t.1.terrain.shadow.iter().filter(|&&s| s < 128).count() as f32 / 655.36).unwrap_or(0.0);
         let (src, baked): (usize, usize) = inner.interiors.values().fold((0, 0), |a, i| (a.0 + i.mesh.tris.len(), a.1 + i.baked.as_ref().map(|b| b.len()).unwrap_or(0)));
-        eprintln!("shadows: occluders {:.0} ms, terrain {:.0} ms; baked {} interiors in {:.0} ms; terrain {:.1}% in shadow; interior triangles {} -> {}", t_occ.as_secs_f32() * 1000.0, t_terrain.as_secs_f32() * 1000.0, inner.interiors.len(), t0.elapsed().as_secs_f32() * 1000.0, dark, src, baked);
+        eprintln!("shadows: baked {} interiors and the terrain in {:.0} ms of work; terrain {:.1}% in shadow; interior triangles {} -> {}", inner.interiors.len(), job.spent.as_secs_f32() * 1000.0, dark, src, baked);
+    }
+    true
+}
+
+/// Hardware renderer: steps the picture size down when the frames keep taking more than 22 ms to draw and read back
+/// (40 frames in a row), and back up when there has been plenty of room for 150 frames and the bigger picture would still fit.
+fn gpu_adapt(scale: &mut f32, ms_avg: &mut f32, slow: &mut u32, fast: &mut u32, ms: f32) {
+    if std::env::var_os("ORBZ_NOSCALE").is_some() {
+        return;
+    }
+    *ms_avg = if *ms_avg == 0.0 { ms } else { *ms_avg * 0.85 + ms * 0.15 };
+    let cur = if *scale <= 0.0 { 1.0 } else { *scale };
+    *slow = if *ms_avg > 22.0 { *slow + 1 } else { 0 };
+    *fast = if *ms_avg < 6.0 && cur < 1.0 && *ms_avg / (cur * cur) < 12.0 { *fast + 1 } else { 0 };
+    if *slow >= 40 && cur > 0.5 {
+        *scale = if cur > 0.8 { 0.75 } else { 0.5 };
+        *ms_avg = 0.0;
+        *slow = 0;
+    } else if *fast >= 150 {
+        *scale = if cur < 0.6 { 0.75 } else { 1.0 };
+        *ms_avg = 0.0;
+        *fast = 0;
     }
 }
 
@@ -652,6 +799,64 @@ pub fn view_object(it: &Interp) -> Option<ObjId> {
     let c = st.0.borrow();
     let server = c.client_of.keys().next().copied()?;
     c.control.get(&server).copied()
+}
+
+/// Draws one frame of the mission, unseen, into a small surface once the scene is built: the graphics driver compiles its
+/// shader variants, uploads the textures and meshes the first real frame would need, and the first shot's frame
+/// (new shapes, particles, a different blend mode) no longer pays for them. Only with the hardware renderer.
+pub fn warm_up(it: &Interp) {
+    const DUMMY: ObjId = ObjId::MAX;
+    /// the camera looks all around from where it stands: a frame each way
+    const TURNS: u32 = 4;
+    let stage = {
+        let sc = scene(it);
+        let mut inner = sc.0.borrow_mut();
+        let key = inner.terrain.as_ref().map(|t| t.1.terrain.id).unwrap_or(0);
+        if inner.gpu.is_none() || !inner.prep_done || (key == 0 && inner.interiors.is_empty()) {
+            return;
+        }
+        if inner.warm_key != Some(key) {
+            inner.warm_key = Some(key);
+            inner.warm_stage = 0;
+            inner.warm_tex = 0;
+        }
+        if inner.warm_stage >= TURNS {
+            // then the mission's textures, a few at a time, in case the camera has not looked their way
+            let mut all: Vec<Rc<Texture>> = inner.textures.values().flatten().cloned().collect();
+            all.sort_unstable_by_key(|t| t.id);
+            let (from, to) = (inner.warm_tex.min(all.len()), (inner.warm_tex + 4).min(all.len()));
+            if from < to {
+                let refs: Vec<&Texture> = all[from..to].iter().map(|t| &**t).collect();
+                if let Some(g) = inner.gpu.as_mut() {
+                    g.preload(&refs);
+                }
+                inner.warm_tex = to;
+            }
+            return;
+        }
+        inner.warm_stage += 1;
+        inner.warm_yaw = (inner.warm_stage - 1) as f32 * 360.0 / TURNS as f32;
+        inner.warm_stage - 1
+    };
+    if view_object(it).is_none() {
+        // not yet: try this turn again on a later frame
+        let sc = scene(it);
+        let mut inner = sc.0.borrow_mut();
+        inner.warm_stage = stage;
+        inner.warm_yaw = 0.0;
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let mut surf = Surface::new(640, 360);
+    draw_view(it, &mut surf, DUMMY, Rect::new(0, 0, 640, 360));
+    let sc = scene(it);
+    let mut inner = sc.0.borrow_mut();
+    inner.warm_yaw = 0.0;
+    inner.last_draw.remove(&DUMMY);
+    inner.wake_pending.retain(|i| *i != DUMMY);
+    if std::env::var_os("ORBZ_PROF").is_some() {
+        eprintln!("prof: warm-up frame {} {:.0} ms", stage, t0.elapsed().as_secs_f64() * 1000.0);
+    }
 }
 
 /// Draws the 3D view into `rect`; true when it painted every pixel of the surface.
@@ -673,6 +878,16 @@ pub fn draw_view(it: &Interp, surf: &mut Surface, id: ObjId, rect: Rect) -> bool
     let Some(view) = view_object(it) else { return false };
     // the orbit camera collides with the world, so it must see the scene unborrowed
     let mut eye = cam_eye(it, view);
+    {
+        // a warm-up frame looks another way from the same spot
+        let yaw = scene(it).0.borrow().warm_yaw;
+        if yaw != 0.0 {
+            let r = Xform::from_axis_angle(V3::ZERO, v3(0.0, 0.0, 1.0), yaw);
+            let p = eye.p;
+            eye = r.mul(&eye);
+            eye.p = p;
+        }
+    }
     // debugging: ORBZ_LOOKAT="ex ey ez tx ty tz" puts the camera there
     if let Ok(v) = std::env::var("ORBZ_LOOKAT") {
         let n: Vec<f32> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
@@ -774,14 +989,18 @@ pub fn draw_view(it: &Interp, surf: &mut Surface, id: ObjId, rect: Rect) -> bool
     let tq = std::time::Instant::now();
     let t_particles = t0.elapsed();
     inner.last_view = Some((cam, rect));
-    let SceneInner { renderer, gpu, gpu_pixels, scale, raster_ms, terrain, interiors, sky, fog, light, water, .. } = &mut *inner;
+    let SceneInner { renderer, gpu, gpu_pixels, scale, raster_ms, slow_run, fast_run, terrain, interiors, sky, fog, light, water, .. } = &mut *inner;
     let use_gpu = gpu.is_some();
     // the software rasterizer draws a smaller picture when it can't keep up, and the picture is scaled up
-    let (rw, rh) = if use_gpu {
-        (w, h)
-    } else {
+    // the hardware renderer does too when drawing and reading the picture back takes too long (an old graphics card
+    // or bus: reading 11 MB back every frame is slow); that is decided over runs of frames, never by one hitch
+    let (rw, rh) = {
         let sc = if *scale <= 0.0 { 1.0 } else { *scale };
-        (((w as f32 * sc) as usize).max(16), ((h as f32 * sc) as usize).max(16))
+        if sc >= 0.999 {
+            (w, h)
+        } else {
+            (((w as f32 * sc) as usize).max(16), ((h as f32 * sc) as usize).max(16))
+        }
     };
     if !use_gpu && !matches!(renderer, Some(r) if r.w == rw && r.h == rh) {
         *renderer = Some(Renderer::new(rw, rh));
@@ -846,7 +1065,7 @@ pub fn draw_view(it: &Interp, surf: &mut Surface, id: ObjId, rect: Rect) -> bool
     if let Some(g) = gpu.as_mut() {
         let (sw, sh) = (surf.width() as usize, surf.height() as usize);
         // a view that lies inside the canvas is read back straight into the canvas: no second copy
-        let direct = rect.x >= 0 && rect.y >= 0 && rect.x as usize + w <= sw && rect.y as usize + h <= sh;
+        let direct = (rw, rh) == (w, h) && rect.x >= 0 && rect.y >= 0 && rect.x as usize + w <= sw && rect.y as usize + h <= sh;
         let res = if direct {
             let off = (rect.y as usize * sw + rect.x as usize) * 4;
             g.render_to(&b, &mut surf.img.data[off..], sw)
@@ -857,8 +1076,15 @@ pub fn draw_view(it: &Interp, surf: &mut Surface, id: ObjId, rect: Rect) -> bool
             Ok(()) => {
                 let t4 = std::time::Instant::now();
                 if !direct {
-                    surf.blit_opaque(gpu_pixels, w, h, rect.x, rect.y);
+                    if (rw, rh) == (w, h) {
+                        surf.blit_opaque(gpu_pixels, w, h, rect.x, rect.y);
+                    } else {
+                        let img = Image { w: rw, h: rh, data: std::mem::take(gpu_pixels) };
+                        surf.blit_scaled(&img, Rect::new(rect.x, rect.y, w as i32, h as i32));
+                        *gpu_pixels = img.data;
+                    }
                 }
+                gpu_adapt(scale, raster_ms, slow_run, fast_run, (t4 - t3).as_secs_f32() * 1000.0);
                 done = true;
                 full = rect.x <= 0 && rect.y <= 0 && w >= surf.width() as usize && h >= surf.height() as usize;
                 prof_add(0, (t3 - t0).as_secs_f64());
@@ -1513,5 +1739,47 @@ mod static_shape_tests {
         // a name that is already a path is left alone
         assert_eq!(static_shape_file(&it, "fps/data/shapes/buildings/b.dts"), "fps/data/shapes/buildings/b.dts");
         let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod gpu_scale_tests {
+    use super::gpu_adapt;
+
+    fn run(scale: &mut f32, avg: &mut f32, slow: &mut u32, fast: &mut u32, ms: f32, frames: usize) {
+        for _ in 0..frames {
+            gpu_adapt(scale, avg, slow, fast, ms);
+        }
+    }
+
+    #[test]
+    fn one_hitch_never_lowers_the_picture_size() {
+        let (mut scale, mut avg, mut slow, mut fast) = (0.0f32, 0.0f32, 0u32, 0u32);
+        run(&mut scale, &mut avg, &mut slow, &mut fast, 5.0, 300);
+        run(&mut scale, &mut avg, &mut slow, &mut fast, 400.0, 1);
+        run(&mut scale, &mut avg, &mut slow, &mut fast, 5.0, 300);
+        assert!(scale <= 0.0 || scale >= 1.0, "scale {}", scale);
+    }
+
+    #[test]
+    fn a_slow_readback_steps_the_size_down_and_room_to_spare_brings_it_back() {
+        let (mut scale, mut avg, mut slow, mut fast) = (0.0f32, 0.0f32, 0u32, 0u32);
+        run(&mut scale, &mut avg, &mut slow, &mut fast, 30.0, 60);
+        assert_eq!(scale, 0.75);
+        // 30 ms at full size is about 17 ms at 0.75: still too slow, so it steps down again, but never below half
+        run(&mut scale, &mut avg, &mut slow, &mut fast, 30.0, 200);
+        assert_eq!(scale, 0.5);
+        run(&mut scale, &mut avg, &mut slow, &mut fast, 30.0, 400);
+        assert_eq!(scale, 0.5);
+        // the card is fast again: back to 0.75, then to the full picture
+        run(&mut scale, &mut avg, &mut slow, &mut fast, 2.0, 400);
+        assert_eq!(scale, 1.0);
+    }
+
+    #[test]
+    fn a_fast_card_stays_at_full_size() {
+        let (mut scale, mut avg, mut slow, mut fast) = (0.0f32, 0.0f32, 0u32, 0u32);
+        run(&mut scale, &mut avg, &mut slow, &mut fast, 6.0, 1000);
+        assert_eq!(scale, 0.0);
     }
 }

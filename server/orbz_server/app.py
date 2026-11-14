@@ -50,6 +50,8 @@ class App:
 
         from .web import Web                              # the public pages (read-only, no JavaScript)
         self.web = Web(self, now=now) if cfg.web_enabled else None
+        from .adminweb import AdminWeb                     # /admin (needs the site's page layout, so it needs the web site on)
+        self.admin = AdminWeb(self) if cfg.web_enabled and cfg.admin_enabled else None
 
     def start(self):
         self.verifier.start()

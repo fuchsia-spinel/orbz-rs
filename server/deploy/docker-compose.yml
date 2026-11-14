@@ -2,26 +2,33 @@
 #   cp .env.example .env   # set DOMAIN and ACME_EMAIL
 #   docker compose up -d --build
 # Open on the droplet's firewall: TCP 80 (certificate issuing), TCP 443 (the game and the website), UDP 28002 (game server checks and NAT help).
+# The proxy runs on the host's network (Linux), so it listens on the droplet's IPv4 and IPv6 addresses itself and sees each
+# visitor's real address on both; Docker's own port publishing would hide IPv6 visitors behind its gateway address.
 name: orbz
 
 services:
   orbz:
     build:
       context: ..
-    image: orbz-server:local
+    image: ${ORBZ_IMAGE:-orbz-server:local}
     restart: unless-stopped
     init: true
     environment:
       ORBZ_PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
       ORBZ_SITE_NAME: ${SITE_NAME:-Orbz}
       ORBZ_COURSES_MODE: ${COURSES_MODE:-strict}
+      # mail (optional here; read on the first start only, later edit /data/orbz-server.json): password resets, admin codes
+      ORBZ_SMTP_HOST: ${SMTP_HOST:-}
+      ORBZ_SMTP_PORT: ${SMTP_PORT:-587}
+      ORBZ_SMTP_USER: ${SMTP_USER:-}
+      ORBZ_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      ORBZ_MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - orbz-data:/data
       - orbz-tls:/data/tls
     ports:
-      - "28002:28002/udp"        # not proxied: the master talks UDP straight to the players' game servers
-    expose:
-      - "8443"                   # HTTPS, reachable by the proxy only (no published port)
+      - "28002:28002/udp"        # not proxied: the master talks UDP straight to the players' game servers (IPv4: the game is)
+      - "127.0.0.1:8443:8443"    # HTTPS for the proxy on this machine only: nothing else can reach it, so nothing else can forge X-Forwarded-For
     networks: [internal]
     read_only: true
     tmpfs: [/tmp]
@@ -40,18 +47,71 @@ services:
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
-    ports:
-      - "80:80"
-      - "443:443"
+    network_mode: host           # ports 80 and 443 on IPv4 and IPv6, real client addresses
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data           # certificates: keep this volume, Let's Encrypt limits how often one can ask
       - caddy-config:/config
       - orbz-tls:/orbz-tls:ro      # the server's own CA certificate, to check the link to it
-    networks: [internal]
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "5"}
+
+  # nightly database backups: the newest 14 days and 8 Sundays are kept in the orbz-backups volume
+  backup:
+    image: ${ORBZ_IMAGE:-orbz-server:local}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      orbz:
+        condition: service_healthy
+    command: ["backup-schedule", "--dir", "/backups"]
+    environment:
+      ORBZ_BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      ORBZ_BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      ORBZ_BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-8}
+      ORBZ_ALERT_WEBHOOK: ${ALERT_WEBHOOK:-}
+      ORBZ_ALERT_WEBHOOK_FORMAT: ${ALERT_WEBHOOK_FORMAT:-json}
+      ORBZ_ALERT_EMAIL: ${ALERT_EMAIL:-}
+    volumes:
+      - orbz-data:/data              # read-write: SQLite needs the -shm file of a live WAL database even to read it
+      - orbz-backups:/backups
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  # checks the site (certificate included), the server, free disk space and the age of the newest backup every minute
+  monitor:
+    image: ${ORBZ_IMAGE:-orbz-server:local}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      orbz:
+        condition: service_healthy
+    command: ["monitor", "--url", "https://${DOMAIN}", "--local-url", "https://orbz:8443", "--backups", "/backups", "--data", "/data",
+              "--state", "/state/monitor.json"]
+    environment:
+      ORBZ_ALERT_WEBHOOK: ${ALERT_WEBHOOK:-}
+      ORBZ_ALERT_WEBHOOK_FORMAT: ${ALERT_WEBHOOK_FORMAT:-json}
+      ORBZ_ALERT_EMAIL: ${ALERT_EMAIL:-}
+      ORBZ_HEARTBEAT_URL: ${HEARTBEAT_URL:-}
+    volumes:
+      - orbz-data:/data:ro
+      - orbz-backups:/backups:ro
+      - orbz-monitor:/state
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
 
 networks:
   internal: {}
@@ -59,5 +119,7 @@ networks:
 volumes:
   orbz-data:
   orbz-tls:
+  orbz-backups:
+  orbz-monitor:
   caddy-data:
   caddy-config:

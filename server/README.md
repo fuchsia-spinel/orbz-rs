@@ -1,6 +1,6 @@
 # orbz-server: ranking + master server in one process
 
-Merges your `orbz-rankserver` (PHP) and `orbz-master` (UDP) into a single stdlib-only Python 3.8+ program
+Merges your `orbz-rankserver` (PHP) and `orbz-master` (UDP) into a single stdlib-only Python program (CI runs 3.12 and 3.13)
 (scrypt needs OpenSSL, which every normal Python build has). **HTTPS only. Everything except the four sign-in/start-up
 requests needs a login session.**
 
@@ -102,10 +102,39 @@ that player's page. It is plain HTML and one stylesheet: **no JavaScript**, a `C
   `web_page_size`, `web_cache_seconds`, `web_requests_per_minute`. `web_enabled: false` removes it.
 * Run it somewhere cheap: `../docs/CLOUD.md` (Oracle free tier, AWS, a $4 droplet, backups).
 
+## Administration page (`orbz_server/adminweb.py`)
+`https://<your server>/admin` manages players, maps, courses and messages from a browser (same actions as the `admin` command, plus
+an overview and an audit log). No JavaScript, same strict Content-Security-Policy as the public site.
+* **First visit.** While there is no administrator the page shows a setup form: user name, password (12+ characters), e-mail address.
+  Submitting it e-mails an 8-digit code to that address; the account is created only once the code is typed back, so a mistyped or
+  foreign address can never become the administrator's. Because a freshly deployed server is reachable by everyone, the form also asks
+  for a **setup code** that the server writes to its log at start (`docker compose logs orbz | grep "setup code"`, or
+  `python -m orbz_server --config my.json admin-web setup-code`). `admin_setup_code_required: false` gives the literal "first visitor
+  sets it up" behaviour; only use that on a private network, or be the first visitor yourself.
+* **Every sign-in** is user name + password, then a one-time code e-mailed to the administrator's address. There is no way to skip the
+  second step and no "remember this device". Player accounts have no second step; only the admin page does.
+* Needs mail: `smtp_host` and `mail_from` (and `smtp_user` / `smtp_password`). Without them the setup page says so and nothing can be created.
+* Codes: 8 digits, valid `admin_otp_minutes` (10), five tries, single use, at most three e-mails per attempt (60 s apart), and mail volume is capped
+  per address (5/hour) and overall (12 per 4 hours). Only a keyed hash of a code is stored.
+* Sessions: `Secure; HttpOnly; SameSite=Strict` cookies for `/admin` only, 256-bit random tokens (hashed in the database), sign-out after
+  `admin_idle_minutes` (30) without a request, `admin_session_hours` (8) in total, or a change of the client's network address. Every form carries
+  a CSRF token; a request whose `Origin` is not this site is refused (set `public_url` if a proxy changes the Host header).
+  Wrong passwords and codes are throttled per client (IPv6: per /64) and overall. Unknown user names cost the same time as wrong passwords.
+* Pages: Overview, Players (search, disable/enable, sign out, delete after typing the name), Maps, Courses, Messages, Account (change password, sign out other
+  sessions, audit log of sign-ins and every change).
+* Lost access (mailbox gone, mail broken): `python -m orbz_server --config my.json admin-web reset` removes the administrator on the server and the
+  first-visit setup starts again (`admin-web status` shows who it is). Changing the e-mail address is done the same way.
+* Settings: `admin_enabled` (false removes the page; it also needs `web_enabled`), `admin_setup_code_required`, `admin_otp_minutes`,
+  `admin_idle_minutes`, `admin_session_hours`, `admin_min_password`.
+* Tests: `tests/test_admin_web.py` (28: setup, code limits, resend, expiry, throttling, sessions, CSRF/Origin, actions, escaping, and a run through real TLS sockets).
+  **Not verified:** delivery through a real mail server (the tests capture the message), and the page in real browsers (it is plain forms; nobody has looked at it
+  on a phone).
+
 ## Operations
-* Backup: `python -m orbz_server --config my.json backup <file>` writes a consistent copy while the server runs.
+* Backup: `python -m orbz_server --config my.json backup <file>` writes a consistent copy while the server runs. In Docker the `backup` service
+  does it nightly; the monitor, alerts and updates are described in `docs/CLOUD.md`.
 * Certificates: `systemctl reload orbz-server` (SIGHUP) swaps in a renewed certificate without a restart (`deploy/`).
-* Admin (replaces `admin.php`; no web UI, so no admin web surface):
+* Admin on the command line (the web page above does the same and more; this works without a browser or mail):
   `admin players [list|disable|enable|setpass|delete|logout] <name|id>`, `admin maps [list|approve|delete]`,
   `admin messages [list|add|toggle|delete]`, `admin stats`. `setpass` reads the password from a prompt or `--password-stdin`.
 * Mail for "forgot password" goes through `smtp_*` (STARTTLS, certificate verified). Without it the dialog says it could not send.

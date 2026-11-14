@@ -210,6 +210,8 @@ pub struct GlRenderer {
     /// asynchronous readback: two pixel-pack buffers used alternately, so the GPU finishes a frame while
     /// the CPU already works on the next one (the picture arrives one frame late)
     async_read: bool,
+    /// pixel-pack buffers are available (OpenGL 2.1, or the ARB/EXT extension)
+    pbo_ok: bool,
     pbos: [GLuint; 2],
     pbo_dims: (usize, usize),
     pbo_next: usize,
@@ -257,7 +259,8 @@ impl GlRenderer {
                 gen(1, &mut vao);
                 bind(vao);
             }
-            let mut r = GlRenderer { gl, desc, tex_prog, terrain_prog, rtex_prog, rterrain_prog, vbo, arenas: Vec::new(), placed: HashMap::new(), textures: HashMap::new(), terrains: HashMap::new(), white: 0, fbos: Vec::new(), verts: Vec::new(), async_read: false, pbos: [0; 2], pbo_dims: (0, 0), pbo_next: 0, pbo_ready: false, issue_secs: 0.0, bound: [0; 10] };
+            let pbo_ok = has_pixel_buffers(&s(VERSION), &s(EXTENSIONS));
+            let mut r = GlRenderer { gl, desc, tex_prog, terrain_prog, rtex_prog, rterrain_prog, vbo, arenas: Vec::new(), placed: HashMap::new(), textures: HashMap::new(), terrains: HashMap::new(), white: 0, fbos: Vec::new(), verts: Vec::new(), async_read: false, pbo_ok, pbos: [0; 2], pbo_dims: (0, 0), pbo_next: 0, pbo_ready: false, issue_secs: 0.0, bound: [0; 10] };
             let white = Texture::solid([255, 255, 255, 255]);
             r.white = r.upload_texture(&white);
             Ok(r)
@@ -785,7 +788,15 @@ impl GpuBackend for GlRenderer {
         self.desc.clone()
     }
 
+    fn preload(&mut self, textures: &[&Texture]) {
+        for t in textures {
+            self.texture(t);
+        }
+    }
+
     fn set_async_readback(&mut self, on: bool) {
+        // without pixel-pack buffers the readback stays the plain, waiting kind
+        let on = on && self.pbo_ok;
         self.async_read = on;
     }
 
@@ -1009,6 +1020,13 @@ impl GpuBackend for GlRenderer {
     }
 }
 
+/// Whether pixel-pack buffers can be used: OpenGL 2.1 and later have them, older drivers may offer them as an extension.
+fn has_pixel_buffers(version: &str, extensions: &str) -> bool {
+    let mut nums = version.split(|c: char| !c.is_ascii_digit()).filter(|t| !t.is_empty()).map(|t| t.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (nums.next().unwrap_or(0), nums.next().unwrap_or(0));
+    (major, minor) >= (2, 1) || extensions.split_whitespace().any(|e| e == "GL_ARB_pixel_buffer_object" || e == "GL_EXT_pixel_buffer_object")
+}
+
 fn near_min(n: f32) -> f32 {
     n * 10.0
 }
@@ -1069,4 +1087,21 @@ unsafe fn link(gl: &Gl, vert: &str, frag: &str, samplers: &[&str]) -> Result<Pro
         light: [loc("u_ldir"), loc("u_lcol"), loc("u_lamb")],
         samplers: samplers.iter().map(|s| loc(s)).collect(),
     })
+}
+
+#[cfg(test)]
+mod readback_tests {
+    use super::has_pixel_buffers;
+
+    #[test]
+    fn pixel_buffers_come_with_gl_2_1_or_an_extension() {
+        assert!(has_pixel_buffers("2.1 Mesa 7.0", ""));
+        assert!(has_pixel_buffers("4.6.0 NVIDIA 535", ""));
+        assert!(has_pixel_buffers("3.3 (Core Profile) Mesa 25", ""));
+        assert!(has_pixel_buffers("10.0 future", ""));
+        assert!(!has_pixel_buffers("2.0 old driver", "GL_ARB_multitexture GL_EXT_bgra"));
+        assert!(has_pixel_buffers("2.0 old driver", "GL_ARB_multitexture GL_ARB_pixel_buffer_object"));
+        assert!(has_pixel_buffers("1.5", "GL_EXT_pixel_buffer_object"));
+        assert!(!has_pixel_buffers("", ""));
+    }
 }

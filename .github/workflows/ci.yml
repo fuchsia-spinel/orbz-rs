@@ -43,9 +43,9 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX" cargo test --workspace --release
+            xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX" cargo test --workspace --release --no-fail-fast
           else
-            cargo test --workspace --release
+            cargo test --workspace --release --no-fail-fast
           fi
 
   server-tests:
@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.12", "3.13"]
+        python: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -155,6 +155,19 @@ jobs:
         run: |
           curl -fsSk https://localhost/healthz | grep -x ok
           curl -fsSk https://localhost/ | grep -qi "<html"
+      - name: a backup can be made and the monitor is satisfied with it
+        working-directory: server/deploy
+        run: |
+          export DOMAIN=localhost ACME_EMAIL=ci@example.com
+          docker compose run --rm --no-deps -T backup backup-schedule --dir /backups --once
+          docker compose run --rm --no-deps -T monitor monitor --local-url https://orbz:8443 --backups /backups --data /data --once
+      - name: the update script finds nothing new and leaves everything running
+        working-directory: server/deploy
+        run: |
+          export DOMAIN=localhost ACME_EMAIL=ci@example.com
+          ./update.sh | tee update.log
+          grep -q "nothing new" update.log
+          curl -fsSk https://localhost/healthz | grep -x ok
       - name: logs on failure
         if: failure()
         working-directory: server/deploy
@@ -163,6 +176,44 @@ jobs:
         if: always()
         working-directory: server/deploy
         run: DOMAIN=localhost ACME_EMAIL=ci@example.com docker compose down -v
+
+  # a ready-made image for the server, so a droplet can update with `docker compose pull` (deploy/update.sh does it by itself)
+  image:
+    name: publish the server image
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [server-tests, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: image name (lower case)
+        run: echo "IMAGE=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/orbz-server" >> "$GITHUB_ENV"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest
+            type=semver,pattern={{version}}
+            type=sha
+      - uses: docker/build-push-action@v6
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   release:
     name: publish release

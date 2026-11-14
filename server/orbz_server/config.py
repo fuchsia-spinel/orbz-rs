@@ -2,6 +2,7 @@
 
 Every key is optional except the TLS certificate/key, without which the server refuses to start.
 """
+import ipaddress
 import json
 import os
 import re
@@ -14,7 +15,8 @@ _URL = re.compile(r"^https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~/%
 @dataclass
 class Config:
     # ---- network ---------------------------------------------------------
-    bind_host: str = "0.0.0.0"
+    # "auto": IPv6 and IPv4 on one socket where the machine supports it, else IPv4 only; or an address ("0.0.0.0" = IPv4 only, "::" = both)
+    bind_host: str = "auto"
     https_port: int = 8443
     tls_cert: str = ""                 # PEM certificate chain (required)
     tls_key: str = ""                  # PEM private key (required)
@@ -99,6 +101,17 @@ class Config:
     web_cache_seconds: int = 10        # finished pages are reused for this long (0 = never)
     web_requests_per_minute: int = 300  # per address, pages only (pictures and the stylesheet are not counted); 0 = no limit
 
+    # ---- admin page (adminweb.py): /admin on the same HTTPS port -----------------------------------------------------
+    # The first visit creates the one administrator (name, password, e-mail). Every sign-in then needs a one-time code that is
+    # e-mailed to that address, so smtp_host and mail_from must be set. Player accounts have no such second step.
+    admin_enabled: bool = True
+    admin_setup_code_required: bool = True   # first-time setup also needs the code printed in the server log (see docs); false =
+                                             # whoever reaches /admin first creates the account, so only do that on a private network
+    admin_otp_minutes: int = 10              # how long an e-mailed code is good for
+    admin_idle_minutes: int = 30             # a signed-in admin is signed out after this long without a request ...
+    admin_session_hours: int = 8             # ... or this long after signing in, whichever comes first
+    admin_min_password: int = 12
+
     # ---- logging ---------------------------------------------------------
     log_requests: bool = True          # one line per request: ip, verb, result code. Never the query.
 
@@ -107,10 +120,19 @@ class Config:
             raise ValueError("maps_mode must be 'learn' or 'strict'")
         if self.courses_mode not in ("learn", "strict"):
             raise ValueError("courses_mode must be 'learn' or 'strict'")
+        if self.bind_host != "auto":
+            try:
+                ipaddress.ip_address(self.bind_host)
+            except ValueError:
+                raise ValueError("bind_host must be 'auto' or an IP address")
         if not (1 <= self.https_port <= 65535) or not (0 <= self.udp_port <= 65535):
             raise ValueError("bad port")
         if self.session_ttl < 60 or self.session_max_age < self.session_ttl:
             raise ValueError("session_ttl must be >= 60 and <= session_max_age")
+        if not (1 <= self.admin_otp_minutes <= 60) or not (1 <= self.admin_idle_minutes <= 1440) or not (1 <= self.admin_session_hours <= 168):
+            raise ValueError("bad admin_otp_minutes / admin_idle_minutes / admin_session_hours")
+        if not (8 <= self.admin_min_password <= 64):
+            raise ValueError("admin_min_password must be 8..64")
         if not (10 <= self.web_page_size <= 100):
             raise ValueError("web_page_size must be 10..100")
         if not (0 <= self.web_cache_seconds <= 3600) or self.web_requests_per_minute < 0:
