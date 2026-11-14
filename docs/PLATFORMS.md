@@ -7,7 +7,7 @@ where they are.
     Orbz/                 <- the folder you already use on Windows
       main.cs  fps/  common/  ...
       orbz.exe            <- Windows build (ignored on Mac/Linux)
-      orbz                <- Linux build (or orbz-macos-arm64 / -x86_64, renamed)
+      orbz                <- Linux build (or orbz-macos-arm64, renamed)
       orbz.cfg            <- optional: server = https://..., ca-file = ...
 
 Run `./orbz` from anywhere: the game folder is the folder the binary is in (or the current folder when that is a game folder),
@@ -61,6 +61,9 @@ The game's own Options menu still sets `$pref::Video::...` values; the port give
   read otherwise; framebuffer entry points are looked up under their core, `EXT` and `ARB` names, so old drivers that only have the extension still work. If readback
   stays slow (over 22 ms on average for 40 frames) the 3D picture is drawn at 75 %, then 50 %, and scaled up; it returns to full size after 150 consistently fast frames.
   `ORBZ_NOSCALE=1` turns that off. Tests: `cargo test -p orbz-gl`, `-p orbz-game` (`gpu_scale_tests`). Only llvmpipe was available, so the thresholds are untuned on real hardware.
+
+The macOS release is Apple silicon only (arm64). There is no prebuilt Intel Mac binary; on an Intel Mac build it yourself with `cargo build --release -p orbz`
+(untested, like the rest of the macOS side).
 
 ## Install SDL2
 

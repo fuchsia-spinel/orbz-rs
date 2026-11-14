@@ -1,6 +1,6 @@
 name: ci
 
-# Tests on Linux, macOS and Windows; release binaries for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows;
+# Tests on Linux, macOS and Windows; release binaries for Linux (x86-64, arm64), macOS (arm64) and Windows;
 # the Python server tests; and the Docker image + reverse proxy. A tag like v0.2.0 also publishes a GitHub release.
 on:
   push:
@@ -75,9 +75,9 @@ jobs:
           - {name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, smoke: window}
           # hosted arm64 runners are free for public repositories; for a private one remove this line or use your own runner
           - {name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, smoke: window}
-          - {name: macos-arm64, os: macos-14, target: aarch64-apple-darwin, smoke: window}
-          # built on the arm64 runner (cross-compiled); run only when Rosetta is there
-          - {name: macos-x86_64, os: macos-14, target: x86_64-apple-darwin, smoke: none}
+          # macos-latest is the current Apple-silicon runner (a pinned image such as macos-14 is retired after a while and then fails with
+          # "The configuration ... is not supported"); there is deliberately no Intel Mac build
+          - {name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, smoke: window}
           - {name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, smoke: headless}
     steps:
       - uses: actions/checkout@v4
