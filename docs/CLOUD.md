@@ -171,7 +171,7 @@ Day to day (all from `server/deploy`):
     docker compose exec orbz orbz-admin backup /data/backups/orbz-$(date +%a).sqlite
     docker compose cp orbz:/data/backups ./backups                        # then copy off the droplet; also consider DigitalOcean's droplet backups
     docker compose cp ./web/. orbz:/data/web/                             # website pictures made with `web-assets` on your own computer
-    ./update.sh                                                           # update with a backup first and an automatic rollback (below)
+    sh update.sh                                                          # update with a backup first and an automatic rollback (below)
 
 **Adding courses (high-score boards).** With `COURSES_MODE=strict` (the default) scores are accepted only for courses on the server's verified list, and a course is
 identified by a digest of its mission file plus every terrain, interior, shape and script it uses, so the server needs those files once to compute it. Do it from the
@@ -235,7 +235,7 @@ run's own token (`packages: write` is set in the job). Steps:
 2. First run only: on GitHub open your profile (or organisation) > Packages > `orbz-server` > Package settings. Under "Change visibility" make it public so the droplet
    can pull it without a login (otherwise run `docker login ghcr.io` on the droplet with a personal access token that has `read:packages`). Also under "Manage Actions access"
    make sure the repository is listed with write access, so later runs may overwrite the package.
-3. On the droplet set `ORBZ_IMAGE=ghcr.io/<owner>/orbz-server:latest` in `.env` (or a version tag to pin) and run `./update.sh`; from then on the timer pulls instead of building.
+3. On the droplet set `ORBZ_IMAGE=ghcr.io/<owner>/orbz-server:latest` in `.env` (or a version tag to pin) and run `sh update.sh`; from then on the timer pulls instead of building.
    All three server services (`orbz`, `backup`, `monitor`) read `ORBZ_IMAGE`; `docker compose up -d` starts whatever image of that name is on the droplet (it only builds from the folder when none is there, or with `--build`).
 
 Install the timer: `sudo cp orbz-update.service orbz-update.timer /etc/systemd/system/` (edit the paths in the service), `sudo systemctl enable --now orbz-update.timer`.

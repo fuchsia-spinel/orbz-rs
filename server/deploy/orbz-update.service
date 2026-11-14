@@ -7,4 +7,4 @@ Wants=network-online.target
 Type=oneshot
 # set to where the compose file is
 WorkingDirectory=/opt/orbz-rs/server/deploy
-ExecStart=/opt/orbz-rs/server/deploy/update.sh
+ExecStart=/bin/sh /opt/orbz-rs/server/deploy/update.sh

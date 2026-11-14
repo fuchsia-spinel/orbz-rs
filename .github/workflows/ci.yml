@@ -165,7 +165,8 @@ jobs:
         working-directory: server/deploy
         run: |
           export DOMAIN=localhost ACME_EMAIL=ci@example.com
-          ./update.sh | tee update.log
+          # run through sh: a checkout made on Windows (or a zip) does not keep the executable bit
+          sh ./update.sh | tee update.log
           grep -q "nothing new" update.log
           curl -fsSk https://localhost/healthz | grep -x ok
       - name: logs on failure
