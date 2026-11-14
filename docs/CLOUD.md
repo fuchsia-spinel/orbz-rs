@@ -173,6 +173,23 @@ Day to day (all from `server/deploy`):
     docker compose cp ./web/. orbz:/data/web/                             # website pictures made with `web-assets` on your own computer
     ./update.sh                                                           # update with a backup first and an automatic rollback (below)
 
+**Adding courses (high-score boards).** With `COURSES_MODE=strict` (the default) scores are accepted only for courses on the server's verified list, and a course is
+identified by a digest of its mission file plus every terrain, interior, shape and script it uses, so the server needs those files once to compute it. Do it from the
+same files your players have (the base game, plus each course pack on top):
+
+    docker compose cp /path/to/Orbz orbz:/data/courses/Orbz                     # the folder that contains fps/
+    docker compose cp /path/to/coursepackv6 orbz:/data/courses/pack
+    docker compose exec orbz orbz-admin admin courses import /data/courses/Orbz --extra /data/courses/pack
+    docker compose exec orbz orbz-admin admin courses list                      # check the names and counts
+    docker compose exec orbz rm -rf /data/courses                               # the files are not needed afterwards
+
+`import` adds every mission that has a MissionInfo block and skips (and reports) any whose files are missing. Run it again after adding another pack; existing courses are kept.
+A course that a player's files change (a modded copy) has a different digest and so a board of its own; it is not on the list until you import it. Alternatively set
+`courses_mode` to `learn` for a while (edit `/data/orbz-server.json`, see below): the first score for an unknown digest then creates a *waiting* course, and the admin page's
+Courses list (or `admin courses approve <digest>`) turns it into a verified one. Leave `learn` on and anybody can create boards, so switch back to `strict` once you have what you want.
+Not verified here: the digest of a real course pack against your running game on your machine beyond the checks in the Python and end-to-end tests; if a board stays empty
+for a course you imported, compare `admin courses list` with the course's digest in the game's log.
+
 Settings live in `/data/orbz-server.json` inside the `orbz-data` volume (written on first start from `.env`; every key is in `server/orbz-server.example.json`
 and `server/orbz_server/config.py`). The slim image has no editor: `docker compose cp orbz:/data/orbz-server.json .`, edit, `docker compose cp orbz-server.json orbz:/data/`,
 `docker compose restart orbz`. Keep the `caddy-data` volume: it holds the certificate, and Let's Encrypt limits how often one can be requested.
@@ -207,6 +224,17 @@ otherwise puts the previous images back and alerts you; it alerts on success as 
 * `ORBZ_IMAGE=ghcr.io/<you>/orbz-server:latest`: pulls that published image (and `caddy:2`). The CI workflow's `image` job builds and pushes it (linux/amd64 and arm64;
   tags `latest`, the version tag and the commit) to GitHub's container registry on every push to `main`/`master` and on version tags; make the package public, or `docker login ghcr.io` on the droplet.
   Pin a version tag instead of `latest` if you want to choose when to update.
+**Setting up the image publishing.** Nothing to configure in the workflow: the `image` job in `.github/workflows/ci.yml` signs in to GitHub's container registry with the
+run's own token (`packages: write` is set in the job). Steps:
+1. Push to `main` (or push a tag like `v0.3.0`); once the tests and the `docker` job pass, the `image` job builds the amd64 and arm64 image and pushes
+   `ghcr.io/<your github user or organisation, lower case>/orbz-server` with the tags `latest`, the version and the commit. If the job is denied, open the repository's
+   Settings > Actions > General > Workflow permissions and allow read and write (organisations can forbid package writes there).
+2. First run only: on GitHub open your profile (or organisation) > Packages > `orbz-server` > Package settings. Under "Change visibility" make it public so the droplet
+   can pull it without a login (otherwise run `docker login ghcr.io` on the droplet with a personal access token that has `read:packages`). Also under "Manage Actions access"
+   make sure the repository is listed with write access, so later runs may overwrite the package.
+3. On the droplet set `ORBZ_IMAGE=ghcr.io/<owner>/orbz-server:latest` in `.env` (or a version tag to pin) and run `./update.sh`; from then on the timer pulls instead of building.
+   All three server services (`orbz`, `backup`, `monitor`) read `ORBZ_IMAGE`; `docker compose up -d` starts whatever image of that name is on the droplet (it only builds from the folder when none is there, or with `--build`).
+
 Install the timer: `sudo cp orbz-update.service orbz-update.timer /etc/systemd/system/` (edit the paths in the service), `sudo systemctl enable --now orbz-update.timer`.
 Rollback means "previous image, same data": a release that changes the database layout in a way old code cannot read is the case this cannot repair, which is what the backup taken
 first is for.

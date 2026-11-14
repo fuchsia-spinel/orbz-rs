@@ -66,6 +66,10 @@ services:
       orbz:
         condition: service_healthy
     command: ["backup-schedule", "--dir", "/backups"]
+    # the image's HEALTHCHECK probes the server's own port, which only the orbz service has: without this, "docker compose up --wait"
+    # (and `docker ps`) would call this service unhealthy forever. It reports problems itself, by webhook/email/heartbeat.
+    healthcheck:
+      disable: true
     environment:
       ORBZ_BACKUP_HOUR: ${BACKUP_HOUR:-3}
       ORBZ_BACKUP_KEEP: ${BACKUP_KEEP:-14}
@@ -95,6 +99,10 @@ services:
         condition: service_healthy
     command: ["monitor", "--url", "https://${DOMAIN}", "--local-url", "https://orbz:8443", "--backups", "/backups", "--data", "/data",
               "--state", "/state/monitor.json"]
+    # the image's HEALTHCHECK probes the server's own port, which only the orbz service has: without this, "docker compose up --wait"
+    # (and `docker ps`) would call this service unhealthy forever. It reports problems itself, by webhook/email/heartbeat.
+    healthcheck:
+      disable: true
     environment:
       ORBZ_ALERT_WEBHOOK: ${ALERT_WEBHOOK:-}
       ORBZ_ALERT_WEBHOOK_FORMAT: ${ALERT_WEBHOOK_FORMAT:-json}
