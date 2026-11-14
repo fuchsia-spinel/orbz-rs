@@ -497,7 +497,7 @@ def main(argv=None):
     al.set_defaults(fn=cmd_alert)
 
     mo = sub.add_parser("monitor", help="check the site, certificate, disk and backups; alert by webhook and/or email")
-    mo.add_argument("--url", default=os.environ.get("ORBZ_MONITOR_URL", ""), help="the public address to check (default: public_url)")
+    mo.add_argument("--url", default=os.environ.get("ORBZ_MONITOR_URL", ""), help="the public address to check (default: public_url; '-' = skip that check)")
     mo.add_argument("--local-url", default=os.environ.get("ORBZ_MONITOR_LOCAL_URL", ""), help="the server's own address, certificate not checked")
     mo.add_argument("--ca", default="", help="extra CA bundle (PEM) for the public address")
     mo.add_argument("--backups", default=os.environ.get("ORBZ_MONITOR_BACKUPS", ""), help="folder of backups to watch")

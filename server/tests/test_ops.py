@@ -236,6 +236,16 @@ class Checks(Base):
         ops.run_backup(self.cfg, self.bk, time.time())
         self.assertEqual(ops.monitor(self.cfg, a), 0)
 
+    def test_a_dash_skips_the_public_site_even_when_the_config_names_one(self):
+        self.cfg.public_url = "https://127.0.0.1:1"                # nothing listens there: the default would fail
+        a = argparse.Namespace(url="", local_url="", ca="", backups=self.bk, data="", interval=0, fail_after=3, repeat_hours=12, min_cert_days=14,
+                               min_disk_percent=10, max_backup_hours=36, heartbeat_url="", state="", once=True, webhook="", webhook_format="json",
+                               alert_email="")
+        ops.run_backup(self.cfg, self.bk, time.time())
+        self.assertEqual(ops.monitor(self.cfg, a), 1)
+        a.url = "-"
+        self.assertEqual(ops.monitor(self.cfg, a), 0)
+
 
 @unittest.skipUnless(shutil.which("openssl"), "openssl command line tool not available")
 class RealTls(unittest.TestCase):

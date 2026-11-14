@@ -160,7 +160,7 @@ jobs:
         run: |
           export DOMAIN=localhost ACME_EMAIL=ci@example.com
           docker compose run --rm --no-deps -T backup backup-schedule --dir /backups --once
-          docker compose run --rm --no-deps -T monitor monitor --local-url https://orbz:8443 --backups /backups --data /data --once
+          docker compose run --rm --no-deps -T monitor monitor --url - --local-url https://orbz:8443 --backups /backups --data /data --once
       - name: the update script finds nothing new and leaves everything running
         working-directory: server/deploy
         run: |

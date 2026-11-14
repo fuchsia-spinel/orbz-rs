@@ -263,7 +263,7 @@ def ping(url, suffix="", opener=urllib.request.urlopen):
 
 
 def monitor(cfg, a, now=time.time, sleep=time.sleep, fetch=fetch_health, disk=disk_free_percent, alerter=None, rounds=None):
-    url = a.url or cfg.public_url
+    url = "" if a.url == "-" else (a.url or cfg.public_url)      # "-": do not check the public site (it cannot be reached from here)
     data = a.data or os.path.dirname(os.path.abspath(cfg.db_path))
     opts = {"url": url, "local_url": a.local_url, "ca": a.ca, "backups": a.backups, "data": data if os.path.isdir(data) else "",
             "min_cert_days": a.min_cert_days, "min_disk_percent": a.min_disk_percent, "max_backup_hours": a.max_backup_hours}
