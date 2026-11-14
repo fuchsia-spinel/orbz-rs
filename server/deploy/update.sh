@@ -23,10 +23,15 @@ DC="docker compose"
 say()   { echo "$(date -u '+%Y-%m-%d %H:%M:%S') $*"; }
 alert() { $DC run --rm --no-deps -T orbz orbz-admin alert "$1" "${2:-}" >/dev/null 2>&1 || true; }
 img_id(){ docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || echo none; }
+# what an image is made of (layers + settings). The id is not used to decide "is there anything new": a rebuild that changed nothing can still get a
+# new id (build attestations carry a timestamp), which would restart everything every night. The id is kept for putting an image back on a rollback.
+img_fp(){ docker image inspect --format '{{json .RootFS.Layers}}{{json .Config}}' "$1" 2>/dev/null || echo none; }
 health(){ id=$($DC ps -q orbz 2>/dev/null | head -n1); [ -n "$id" ] && docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null || echo none; }
 
 old_orbz=$(img_id "$IMAGE")
 old_caddy=$(img_id caddy:2)
+old_orbz_fp=$(img_fp "$IMAGE")
+old_caddy_fp=$(img_fp caddy:2)
 
 say "backing up the database first"
 $DC run --rm --no-deps -T backup backup-schedule --dir /backups --once || { say "backup failed: not updating"; alert "update skipped" "The backup before the update failed, so nothing was changed."; exit 1; }
@@ -44,9 +49,9 @@ else
   $DC build --pull
 fi
 
-new_orbz=$(img_id "$IMAGE")
-new_caddy=$(img_id caddy:2)
-if [ "$old_orbz" = "$new_orbz" ] && [ "$old_caddy" = "$new_caddy" ]; then
+new_orbz_fp=$(img_fp "$IMAGE")
+new_caddy_fp=$(img_fp caddy:2)
+if [ "$old_orbz_fp" = "$new_orbz_fp" ] && [ "$old_caddy_fp" = "$new_caddy_fp" ]; then
   say "nothing new"
   exit 0
 fi

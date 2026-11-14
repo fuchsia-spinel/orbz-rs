@@ -20,14 +20,18 @@ case "$1" in
           *backup-schedule*) [ -f "$FAKE/backup_fails" ] && exit 1; exit 0 ;;
           *alert*) echo "$*" >> "$FAKE/alerts"; exit 0 ;;
         esac ;;
-      build) [ -f "$FAKE/new_image" ] && echo newid > "$FAKE/img_orbz"; exit 0 ;;
+      build) [ -f "$FAKE/new_image" ] && { echo newid > "$FAKE/img_orbz"; echo layers2 > "$FAKE/fp_orbz"; }
+             [ -f "$FAKE/new_id_only" ] && echo rebuiltid > "$FAKE/img_orbz"; exit 0 ;;
       up) echo up >> "$FAKE/ups"; exit 0 ;;
       ps) echo cid; exit 0 ;;
       *) exit 0 ;;
     esac ;;
   image)
     case "$2" in
-      inspect) case "$5" in orbz-server:local) cat "$FAKE/img_orbz" ;; caddy:2) echo caddyid ;; *) echo none; exit 1 ;; esac; exit 0 ;;
+      inspect) case "$5" in
+                 orbz-server:local) case "$4" in *Id*) cat "$FAKE/img_orbz" ;; *) cat "$FAKE/fp_orbz" ;; esac ;;
+                 caddy:2) echo caddyid ;;
+                 *) echo none; exit 1 ;; esac; exit 0 ;;
       prune) exit 0 ;;
     esac ;;
   tag) echo "$2" > "$FAKE/img_orbz"; touch "$FAKE/rolledback"; exit 0 ;;
@@ -51,6 +55,7 @@ class Update(unittest.TestCase):
         open(p, "w").write(FAKE_DOCKER)
         os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
         open(os.path.join(self.fake, "img_orbz"), "w").write("oldid\n")
+        open(os.path.join(self.fake, "fp_orbz"), "w").write("layers1\n")
         self.env = dict(os.environ, FAKE=self.fake, PATH=os.path.join(self.fake, "bin") + os.pathsep + os.environ["PATH"],
                         UPDATE_WAIT_SECONDS="3", TMPDIR=self.d)
 
@@ -73,6 +78,14 @@ class Update(unittest.TestCase):
         self.assertNotIn("compose up", log)
         self.assertEqual(alerts, "")
         self.assertIn("backup-schedule --dir /backups --once", log)       # the backup is made first, always
+
+    def test_a_rebuild_with_a_new_id_but_the_same_content_is_not_an_update(self):
+        """CI found this: buildx stamps a new image id on every build even when every layer was cached."""
+        r, log, alerts = self.run_update(new_id_only=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing new", r.stdout)
+        self.assertNotIn("compose up", log)
+        self.assertEqual(alerts, "")
 
     def test_a_good_update_restarts_and_reports(self):
         r, log, alerts = self.run_update(new_image=True)

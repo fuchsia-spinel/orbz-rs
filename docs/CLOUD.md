@@ -244,7 +244,7 @@ first is for.
 
 Tested here: the retention, scheduling, alert state machine (fail-after, repeat, recovery), webhook and mail formats, and the monitor's checks against a local TLS server
 (`server/tests/test_ops.py`, 21 tests); `update.sh` with a fake `docker` for the success, failed-update/rollback, lock and backup-first paths
-(`server/tests/test_update_script.py`, 4 tests); `docker compose config` accepting the file. **Not run:** the image build, Caddy, the GHCR push, a real webhook or mail
+(`server/tests/test_update_script.py`, 5 tests); `docker compose config` accepting the file. **Not run:** the image build, Caddy, the GHCR push, a real webhook or mail
 server, systemd. Expect a first-contact fix or two.
 
 ## If you still want a managed database
