@@ -603,8 +603,8 @@ class AdminWeb:
                    '<td class="acts">%s</td></tr>'
                    % (r["id"], r["id"], e(r["name"]), e(r["email"]), round(r["rating"]), e(when(r["last_login"]) if r["last_login"] else "never"),
                       "disabled" if r["disabled"] else "", acts))
-        search = ('<form method="get" action="/admin/players" class="aform inline"><label class="sr" for="q">Name</label>'
-                  '<input id="q" name="q" maxlength="32" value="%s" placeholder="Player name"><button type="submit">Search</button></form>' % e(q))
+        search = ('<form method="get" action="/admin/players" class="aform inline"><label class="sr" for="pq">Name</label>'
+                  '<input id="pq" name="q" maxlength="32" value="%s" placeholder="Player name"><button type="submit">Search</button></form>' % e(q))
         table = ('<div class="scroll"><table><thead><tr><th class="num">ID</th><th>Name</th><th>E-mail</th><th class="num">Rating</th>'
                  '<th>Last login</th><th></th><th></th></tr></thead><tbody>%s</tbody></table></div>'
                  % (tr or '<tr><td colspan="7" class="dim">No players.</td></tr>'))

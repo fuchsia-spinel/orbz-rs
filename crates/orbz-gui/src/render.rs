@@ -151,9 +151,22 @@ fn render_ctrl(it: &Interp, g: &mut Inner, surf: &mut Surface, id: ObjId, origin
     surf.restore_clip(saved);
 }
 
+/// A check box or radio button's state when it is bound to a variable (`variable = "pref::Player::RegisteredName"`): the
+/// variable is the state, not the label. `None` when it has no variable.
+pub fn check_state(it: &Interp, id: ObjId) -> Option<bool> {
+    let var = field(it, id, "variable");
+    if var.is_empty() {
+        None
+    } else {
+        Some(it.get_global(var.trim_start_matches('$')).as_num() != 0.0)
+    }
+}
+
 pub fn control_text(it: &Interp, id: ObjId) -> String {
     let var = field(it, id, "variable");
-    if !var.is_empty() {
+    // a button's variable holds its on/off state (1 / 0); only text controls show their variable
+    let is_button = matches!(kind(it, id), Kind::Check | Kind::Button | Kind::AnimButton);
+    if !var.is_empty() && !is_button {
         return it.get_global(var.trim_start_matches('$')).as_string();
     }
     field(it, id, "text")
@@ -225,7 +238,7 @@ fn draw_check(it: &Interp, g: &mut Inner, surf: &mut Surface, id: ObjId, rect: R
         let n = g.node(id);
         (n.on, n.hover, n.down)
     };
-    let on = on || flag(it, id, "value", false);
+    let on = check_state(it, id).unwrap_or(on || flag(it, id, "value", false));
     let mut off_x = 0;
     if let Some((img, cells)) = g.res.bitmap_array(it, &p.bitmap) {
         let mut idx = on as usize;

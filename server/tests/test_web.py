@@ -9,6 +9,7 @@ import unittest
 from types import SimpleNamespace
 
 from helpers import Env, T0
+import htmlcheck
 from orbz_server import webassets
 from orbz_server.config import Config
 from orbz_server.web import Web
@@ -89,6 +90,31 @@ class Pages(Site):
             st, h, body = self.get(t)
             self.assertEqual(st, 200, t)
             self.assertIn("Content-Security-Policy", h, t)
+
+    def test_every_page_is_well_formed_html(self):
+        """Nothing a browser would have to repair: balanced and correctly nested tags, unique ids, escaped ampersands, doctype/title/charset."""
+        variants = {"plain": {}, "with an address and a download link": {"public_url": "https://orbz.example.com:8443",
+                                                                           "web_download_url": "https://example.org/orbz?a=1&b=2"}}
+        for label, cfg in variants.items():
+            for k, v in cfg.items():
+                setattr(self.e.cfg, k, v)
+            self.web = self.make_web()
+            for t in self.all_pages():
+                if t.endswith(".css"):
+                    continue
+                st, _, body = self.get(t)
+                self.assertEqual(htmlcheck.check(body), [], "%s (%s)" % (t, label))
+            self.assertEqual(htmlcheck.check(self.get("/nothing-here")[2]), [])          # the error page too
+        self.assertIn("https://example.org/orbz?a=1&amp;b=2", self.get("/")[2])          # the download link is shown, escaped
+
+    def test_the_html_checker_catches_what_it_is_for(self):
+        doc = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>t</title></head><body>%s</body></html>'
+        for broken in ('<ul><li>a</li><div>b</div></ul>',                       # a panel left inside an unclosed list
+                       '<div><ul><li>a</li></div>', '<p>text<div>block</div></p>', '<a href="/x"><a href="/y">z</a></a>',
+                       '<div>open', '</div>', '<img src="/a.png">', '<div id="a"></div><div id="a"></div>',
+                       '<p>fish & chips</p>', '<label for="nope">x</label>', '<table><td>x</td></table>'):
+            self.assertNotEqual(htmlcheck.check(doc % broken), [], broken)
+        self.assertEqual(htmlcheck.check(doc % '<div><ul><li>a</li></ul><p>x &amp; y<br></p><img src="/a" alt=""></div>'), [])
 
     def test_home_has_info_and_top_players(self):
         st, _, body = self.get("/")
@@ -215,7 +241,7 @@ class NoScript(Site):
             self.assertNotIn("<object", low)
             self.assertNotIn("<embed", low)
             self.assertNotIn("<link rel=\"stylesheet\" href=\"http", low)
-            self.assertNotRegex(low, r'(src|href)="(?!/|#)', t)             # only same-site links and pictures
+            self.assertNotRegex(low, r'(src|href)="(?!/|#|mailto:)', t)             # only same-site links and pictures
 
     def test_hostile_names_are_escaped(self):
         for pid in (self.ids[EVIL], self.ids[EVIL2]):

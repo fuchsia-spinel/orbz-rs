@@ -9,6 +9,7 @@ import unittest
 from urllib.parse import urlencode
 
 from helpers import MailStub, T0
+import htmlcheck
 from orbz_server import auth, cli, tlsutil
 from orbz_server.app import App
 from orbz_server.config import Config
@@ -501,6 +502,24 @@ class Manage(Base):
             self.assertIn(ev, body)
         self.assertNotIn(PW, body)
         self.assertNotIn(self.mail.code(), body)
+
+    def test_every_admin_page_is_well_formed_html(self):
+        self.player("zoe")
+        self.db.x("INSERT INTO maps (crc, name, approved, first_seen) VALUES ('5','m',0,?)", (T0,))
+        self.db.x("INSERT INTO courses VALUES (?,?,?,0,?)", ("e" * 64, "C", 0, T0))
+        self.c.post("/admin/messages/add", {"header": "H", "body": "B"})
+        for t in ("/admin", "/admin/players", "/admin/players?q=zo", "/admin/player/1", "/admin/maps", "/admin/courses", "/admin/messages", "/admin/account"):
+            st, _, body = self.c.get(t)
+            self.assertEqual(st, 200, t)
+            self.assertEqual(htmlcheck.check(body), [], t)
+        for c in (Client(self), self.pending_client()):
+            self.assertEqual(htmlcheck.check(c.get("/admin")[2]), [])
+
+    def pending_client(self):
+        c = Client(self, "198.51.100.40")
+        c.get("/admin")
+        c.post("/admin/login", {"username": "boss", "password": PW})
+        return c
 
     def test_disabled_by_config(self):
         self.make(admin_enabled=False)

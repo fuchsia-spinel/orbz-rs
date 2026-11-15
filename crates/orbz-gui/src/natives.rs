@@ -543,11 +543,15 @@ pub fn install(it: &mut Interp, screen: Pt, follow_prefs: bool) {
     }
 }
 
-/// Run a button's `command` (what a mouse click does).
+/// What a click on a button does (`GuiControl::onAction`): run its `command` if it has one, otherwise call the script's
+/// `onAction` for it (`function qualityVerticalSyncButton::onAction(%this)`). Most of the options screens use the second form.
 pub fn click(it: &mut Interp, id: ObjId) {
     let cmd = field(it, id, "command");
     it.call_method_opt(id, "onclick", &[]);
     if !cmd.is_empty() {
+        it.set_global("ThisControl", id as f64);
         it.eval_str(&cmd);
+    } else {
+        it.call_method_opt(id, "onaction", &[]);
     }
 }

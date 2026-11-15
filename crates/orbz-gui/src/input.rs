@@ -376,9 +376,10 @@ fn release(it: &mut Interp, id: ObjId, p: Pt) {
 fn toggle_check(it: &mut Interp, id: ObjId) {
     let g = gui(it);
     let on = {
+        let cur = crate::render::check_state(it, id);
         let mut gi = g.0.borrow_mut();
         let n = gi.node(id);
-        n.on = !n.on;
+        n.on = !cur.unwrap_or(n.on);
         n.on
     };
     it.set_field(id, "value", on);
@@ -584,5 +585,60 @@ mod tests {
 
     fn key_consumed(it: &mut Interp, k: &Key) -> bool {
         super::key(it, k)
+    }
+
+    fn click_at(it: &mut Interp, x: i32, y: i32) {
+        mouse_move(it, (x, y));
+        mouse_button(it, true);
+        mouse_button(it, false);
+    }
+
+    fn screen_with_buttons(it: &mut Interp) {
+        crate::install(it, (640, 480), false);
+        it.eval_str(
+            r#"
+            $hits = "";
+            new GuiCanvas(Canvas);
+            new GuiControl(tDlg) {
+                profile = "GuiDefaultProfile"; extent = "640 480";
+                new GuiButtonCtrl(tPlain)  { position = "10 10";  extent = "100 30"; };
+                new GuiButtonCtrl(tCmd)    { position = "10 60";  extent = "100 30"; command = "$hits = $hits @ \"cmd(\" @ $ThisControl.getName() @ \")\";"; };
+                new GuiCheckBoxCtrl(tCheck) { position = "10 110"; extent = "100 30"; variable = "pref::T::Flag"; text = " Online Ranking"; };
+            };
+            function tPlain::onAction(%this) { $hits = $hits @ "plain "; }
+            function tCheck::onAction(%this) { $hits = $hits @ "check=" @ $pref::T::Flag @ " "; }
+            $pref::T::Flag = 0;
+            Canvas.setContent(tDlg);
+            "#,
+        );
+    }
+
+    #[test]
+    fn a_click_runs_the_scripts_onaction_when_the_button_has_no_command_and_the_command_when_it_has_one() {
+        let mut it = Interp::new();
+        screen_with_buttons(&mut it);
+        click_at(&mut it, 50, 25);
+        assert_eq!(it.get_global("hits").as_string(), "plain ");
+        click_at(&mut it, 50, 75);
+        assert_eq!(it.get_global("hits").as_string(), "plain cmd(tCmd)");
+    }
+
+    #[test]
+    fn a_check_box_is_its_variable_and_never_shows_the_one_or_zero() {
+        let mut it = Interp::new();
+        screen_with_buttons(&mut it);
+        let id = it.find_object_str("tCheck").expect("check box");
+        assert_eq!(crate::render::check_state(&it, id), Some(false));
+        assert_eq!(crate::render::control_text(&it, id), " Online Ranking");
+        click_at(&mut it, 50, 125);
+        assert_eq!(it.get_global("pref::T::Flag").as_num(), 1.0);
+        assert_eq!(crate::render::check_state(&it, id), Some(true));
+        assert_eq!(it.get_global("hits").as_string(), "check=1 ");            // onAction runs after the variable changed
+        assert_eq!(crate::render::control_text(&it, id), " Online Ranking");
+        click_at(&mut it, 50, 125);
+        assert_eq!(it.get_global("pref::T::Flag").as_num(), 0.0);
+        // the scripts changing the variable moves the tick too
+        it.eval_str("$pref::T::Flag = 1;");
+        assert_eq!(crate::render::check_state(&it, id), Some(true));
     }
 }
