@@ -231,9 +231,10 @@ def cmd_admin(a):
                     print("skipped %s: files missing: %s" % (m, ", ".join(res[2])), file=sys.stderr)
                     skipped += 1
                     continue
-                db.x("INSERT INTO courses (hash, name, sort, approved, first_seen) VALUES (?,?,?,1,?) "
-                     "ON CONFLICT(hash) DO UPDATE SET approved = 1, name = excluded.name, sort = excluded.sort",
-                     (res[0], info["name"][:48], int(info["sort"]) if info["sort"].lstrip("-").isdigit() else 0, now))
+                db.x("INSERT INTO courses (hash, name, sort, approved, first_seen, targets) VALUES (?,?,?,1,?,?) "
+                     "ON CONFLICT(hash) DO UPDATE SET approved = 1, name = excluded.name, sort = excluded.sort, targets = excluded.targets",
+                     (res[0], info["name"][:48], int(info["sort"]) if info["sort"].lstrip("-").isdigit() else 0, now,
+                      CH.course_targets(tree, m)))
                 n += 1
             print("imported %d courses (%d skipped)" % (n, skipped))
             return 0
@@ -252,6 +253,7 @@ def cmd_admin(a):
             elif act == "delete":
                 with db.transaction():
                     db.x("DELETE FROM course_scores WHERE hash = ?", (full,))
+                    db.x("DELETE FROM course_times WHERE hash = ?", (full,))
                     db.x("DELETE FROM courses WHERE hash = ?", (full,))
             else:
                 for r in db.q("SELECT s.score, p.name FROM course_scores s JOIN players p ON p.id = s.player_id WHERE s.hash = ? ORDER BY s.score DESC LIMIT 50", (full,)):
@@ -395,6 +397,68 @@ def cmd_web_assets(a):
     return 0
 
 
+# ---------------------------------------------------------------------------- settings
+def cmd_config(a):
+    """config show | get <key> | set <key> <value>: read or change one setting in the JSON config file, checked before it is written.
+    The server reads its settings at start, so restart it afterwards."""
+    import dataclasses
+    import json
+    path = a.config or os.environ.get("ORBZ_SERVER_CONFIG", "")
+    if not path:
+        print("no config file: pass --config <file> (in Docker: orbz-admin config ...)", file=sys.stderr)
+        return 2
+    with open(path, "r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+    types = {f.name: f.type for f in dataclasses.fields(C.Config)}
+    if a.action == "show":
+        for k in sorted(raw):
+            print("%s = %s" % (k, "(hidden)" if "password" in k else json.dumps(raw[k])))
+        return 0
+    if a.key not in types:
+        print("unknown setting %r; every key is in orbz-server.example.json" % a.key, file=sys.stderr)
+        return 2
+    if a.action == "get":
+        print(json.dumps(raw.get(a.key, getattr(C.Config(), a.key))))
+        return 0
+    if a.value is None:
+        print("set needs a value (use \"\" for empty)", file=sys.stderr)
+        return 2
+    t = types[a.key]
+    try:
+        if t in (bool, "bool"):
+            if a.value.lower() not in ("true", "false", "1", "0", "yes", "no"):
+                raise ValueError("a true/false value is needed")
+            val = a.value.lower() in ("true", "1", "yes")
+        elif t in (int, "int"):
+            val = int(a.value)
+        elif t in (float, "float"):
+            val = float(a.value)
+        elif t in (str, "str"):
+            val = a.value
+        else:
+            val = json.loads(a.value)                      # lists: '["a", "b"]'
+        new = dict(raw)
+        new[a.key] = val
+        cfg = C.Config()
+        for k, v in new.items():
+            setattr(cfg, k, v)
+        cfg.validate()
+    except (ValueError, TypeError) as exc:
+        print("not changed: %s" % exc, file=sys.stderr)
+        return 2
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(new, fh, indent=2)
+        fh.write("\n")
+    try:
+        os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    print("%s set; restart the server for it to take effect" % a.key)
+    return 0
+
+
 # ---------------------------------------------------------------------------- PHP import
 def cmd_import_php(a):
     """Copy the data of the old PHP rank server's SQLite file. Password hashes cannot be carried over (bcrypt vs
@@ -466,6 +530,12 @@ def main(argv=None):
     ad.add_argument("--body", default="")
     ad.add_argument("--password-stdin", action="store_true")
     ad.set_defaults(fn=cmd_admin)
+
+    cf = sub.add_parser("config", help="show, read or change one setting in the config file (restart the server afterwards)")
+    cf.add_argument("action", choices=["show", "get", "set"])
+    cf.add_argument("key", nargs="?", default="")
+    cf.add_argument("value", nargs="?", default=None)
+    cf.set_defaults(fn=cmd_config)
 
     aw = sub.add_parser("admin-web", help="the /admin page's administrator: show the first-time setup code, reset, status")
     aw.add_argument("action", choices=["setup-code", "reset", "status"])

@@ -26,7 +26,6 @@
 
   "admin_enabled": true,
   "admin_setup_code_required": true,
-  "admin_otp_minutes": 10,
   "admin_idle_minutes": 30,
   "admin_session_hours": 8,
   "admin_min_password": 12

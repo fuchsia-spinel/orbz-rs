@@ -227,6 +227,15 @@ pub fn build(opts: &Options) -> Result<Interp, String> {
     Ok(it)
 }
 
+/// What the engine does when the game ends, however it ends (the quit button, the window's close button, `quit()`): runs the
+/// scripts' `onExit()`, which writes the preferences (graphics settings, the chosen orb, the saved login) so the next start finds
+/// them. Without this nothing set in the menus survives.
+pub fn shutdown(it: &mut Interp) {
+    if it.has_function("", "onExit") {
+        it.call("onExit", &[]);
+    }
+}
+
 /// Run until the scripts call `quit()` (or `--seconds` of simulated time have passed).
 pub fn run_loop(it: &mut Interp, entry: &str, seconds: Option<u64>) {
     it.exec_file(entry);
@@ -379,14 +388,19 @@ pub fn run(opts: Options) -> i32 {
             #[cfg(windows)]
             {
                 if !opts.headless {
-                    return crate::win::run(&mut it, &opts.entry);
+                    let code = crate::win::run(&mut it, &opts.entry);
+                    shutdown(&mut it);
+                    return code;
                 }
             }
             #[cfg(unix)]
             {
                 if !opts.headless {
                     match crate::sdlwin::run(&mut it, &opts.entry) {
-                        Ok(code) => return code,
+                        Ok(code) => {
+                            shutdown(&mut it);
+                            return code;
+                        }
                         Err(e) => eprintln!("orbz: cannot open a window ({}); running headless (use --screenshot to see the canvas)", e),
                     }
                 }
@@ -394,6 +408,7 @@ pub fn run(opts: Options) -> i32 {
             #[cfg(not(any(unix, windows)))]
             eprintln!("orbz: no window layer on this platform; running headless (use --screenshot to see the canvas)");
             run_loop(&mut it, &opts.entry, opts.seconds);
+            shutdown(&mut it);
             0
         }
         Err(e) => {
@@ -458,5 +473,26 @@ mod default_roots_tests {
         assert_eq!(o.server.as_deref(), Some("https://cli.example"));
         assert!(apply_settings(&mut Options::default(), "colour = red", &base).is_err());
         assert!(apply_settings(&mut Options::default(), "no equals sign", &base).is_err());
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::shutdown;
+    use torquescript::Interp;
+
+    #[test]
+    fn the_games_on_exit_script_runs_when_the_game_ends() {
+        let mut it = Interp::new();
+        it.eval_str("function onExit() { $ranOnExit = $ranOnExit + 1; }");
+        shutdown(&mut it);
+        assert_eq!(it.get_global("ranOnExit").as_num(), 1.0);
+    }
+
+    #[test]
+    fn a_game_without_on_exit_just_ends() {
+        let mut it = Interp::new();
+        shutdown(&mut it);
+        assert!(it.get_global("ranOnExit").as_string().is_empty());
     }
 }

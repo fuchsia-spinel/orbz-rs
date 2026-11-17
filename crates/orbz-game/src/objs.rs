@@ -44,8 +44,19 @@ pub struct ObjsInner {
     /// where a dynamic object (the ball) was one physics tick ago: it is drawn between there and its
     /// current position, as the exe's `interpolateTick` does
     pub prev_pos: HashMap<ObjId, V3>,
-    /// fraction of a tick that has elapsed since the last physics tick
+    /// where it was two ticks ago (a client keeps this one more sample so it can draw the motion a little late, see `buffered`)
+    pub prev2_pos: HashMap<ObjId, V3>,
+    /// fraction of a tick that has elapsed since the last physics tick. On a client that draws `buffered` it runs 0..2 instead:
+    /// 0..1 is the tick before the last one (prev2 -> prev), 1..2 the last one (prev -> now)
     pub tick_frac: f32,
+    /// a client draws the world slightly in the past, between samples it already has, instead of at the newest one: never
+    /// extrapolated, so it neither overshoots nor jumps when a datagram is late, and a ball comes to rest smoothly
+    pub buffered: bool,
+    /// fraction of a tick since the last tick of the client's own prediction (`net::predict`), 0..1
+    pub own_frac: f32,
+    /// the client's own ball while it is predicted: drawn from the client's own physics, and with the correction that is still
+    /// to be absorbed
+    pub pred: HashMap<ObjId, PredView>,
     pub fades: HashMap<ObjId, Fade>,
     /// how far a rolling ball has turned (cosmetic: the exe keeps only the ball's heading)
     pub spin: HashMap<ObjId, Spin>,
@@ -55,8 +66,22 @@ pub struct ObjsInner {
     pub skins: HashMap<ObjId, String>,
 }
 
+/// How a predicted ball is drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct PredView {
+    /// the ball is moving by the client's own physics (its `xf`/`prev_pos` are the client's); otherwise it follows the host's
+    /// samples and only the correction is added
+    pub sim: bool,
+    /// added to the drawn position; shrinks to nothing, so a correction from the host never shows as a jump
+    pub err: V3,
+}
+
 /// seconds per physics tick
 pub const SPIN_DT: f32 = 0.032;
+
+/// How far behind the newest sample a client draws, in ticks. One tick is what the interpolation itself needs; the other half
+/// is the room a late datagram has before the picture would have to wait for it.
+pub const VIEW_DELAY_TICKS: f32 = 1.5;
 
 pub type Mat3 = [[f32; 3]; 3];
 
@@ -142,6 +167,7 @@ pub fn set_xform(it: &Interp, id: ObjId, x: Xform) {
     o.xf.insert(id, x);
     // placed, not moved: nothing to interpolate from
     o.prev_pos.remove(&id);
+    o.prev2_pos.remove(&id);
 }
 
 /// Transform for drawing: a ball is shown between its last two physics ticks.
@@ -149,11 +175,33 @@ pub fn render_xform(it: &Interp, id: ObjId) -> Xform {
     let mut x = get_xform(it, id);
     let o = objs(it);
     let o = o.0.borrow();
-    if let Some(prev) = o.prev_pos.get(&id) {
-        x.p = *prev + (x.p - *prev) * o.tick_frac.clamp(0.0, 1.0);
+    let pv = o.pred.get(&id).copied();
+    if let Some(prev) = o.prev_pos.get(&id).filter(|_| pv.map_or(true, |p| !p.sim)) {
+        if o.buffered {
+            let p0 = o.prev2_pos.get(&id).copied().unwrap_or(*prev);
+            let s = o.tick_frac.clamp(0.0, 2.0);
+            x.p = if s <= 1.0 { p0 + (*prev - p0) * s } else { *prev + (x.p - *prev) * (s - 1.0) };
+        } else {
+            x.p = *prev + (x.p - *prev) * o.tick_frac.clamp(0.0, 1.0);
+        }
+    }
+    if let Some(p) = pv.filter(|p| p.sim) {
+        // the client's own physics: between its last two ticks, no delay
+        let prev = o.prev_pos.get(&id).copied().unwrap_or(x.p);
+        x.p = prev + (x.p - prev) * o.own_frac.clamp(0.0, 1.0);
+        x.p = x.p + p.err;
+    } else if let Some(p) = pv {
+        x.p = x.p + p.err;
     }
     if let Some(sp) = o.spin.get(&id) {
-        let turn = rodrigues(sp.omega * (SPIN_DT * o.tick_frac.clamp(0.0, 1.0)));
+        let f = if pv.map_or(false, |p| p.sim) {
+            o.own_frac
+        } else if o.buffered {
+            o.tick_frac - 1.0
+        } else {
+            o.tick_frac
+        };
+        let turn = rodrigues(sp.omega * (SPIN_DT * f.clamp(0.0, 1.0)));
         x.m = mat_mul(&mat_mul(&turn, &sp.prev), &x.m);
     }
     x
@@ -467,6 +515,33 @@ mod tests {
         objs(&it).0.borrow_mut().tick_frac = 0.5;
         let h = render_xform(&it, id).rot(v3(0.0, 1.0, 0.0));
         assert!((h.y - 0.70710678).abs() < 1e-4 && (h.z - 0.70710678).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_buffered_client_draws_the_motion_late_and_never_past_the_newest_sample() {
+        let mut it = Interp::new();
+        it.ext_insert(Rc::new(Objs(RefCell::new(ObjsInner::default()))));
+        let id = 9;
+        set_xform(&it, id, Xform { p: v3(10.0, 0.0, 0.0), ..Xform::IDENTITY });
+        {
+            let o = objs(&it);
+            let mut o = o.0.borrow_mut();
+            o.prev_pos.insert(id, v3(6.0, 0.0, 0.0));
+            o.prev2_pos.insert(id, v3(2.0, 0.0, 0.0));
+            o.buffered = true;
+            o.tick_frac = 0.5;
+        }
+        assert!((render_xform(&it, id).p.x - 4.0).abs() < 1e-6); // halfway through the older tick
+        objs(&it).0.borrow_mut().tick_frac = 1.0;
+        assert!((render_xform(&it, id).p.x - 6.0).abs() < 1e-6);
+        objs(&it).0.borrow_mut().tick_frac = 1.5;
+        assert!((render_xform(&it, id).p.x - 8.0).abs() < 1e-6);
+        objs(&it).0.borrow_mut().tick_frac = 5.0; // the next datagram is very late: it waits, it does not run on
+        assert!((render_xform(&it, id).p.x - 10.0).abs() < 1e-6);
+        // a ball that had been at rest has no older sample: it starts moving from where it stood
+        objs(&it).0.borrow_mut().prev2_pos.remove(&id);
+        objs(&it).0.borrow_mut().tick_frac = 0.5;
+        assert!((render_xform(&it, id).p.x - 6.0).abs() < 1e-6);
     }
 
     #[test]

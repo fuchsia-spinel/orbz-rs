@@ -284,6 +284,8 @@ fn draw_text_list(it: &Interp, g: &mut Inner, surf: &mut Surface, id: ObjId, rec
         (n.rows.clone(), n.selected)
     };
     let cols: Vec<i32> = ints(&field(it, id, "columns"));
+    let aligns: Vec<i32> = ints(&field(it, id, "columnAligns"));
+    let clip_cols = it.get_field(id, "clipColumnText").as_bool();
     let clip = surf.clip();
     for (i, r) in rows.iter().enumerate() {
         let y = rect.y + i as i32 * rh;
@@ -296,9 +298,29 @@ fn draw_text_list(it: &Interp, g: &mut Inner, surf: &mut Surface, id: ObjId, rec
             surf.fill_rect(row, with_alpha(p.fill_hl, a));
         }
         let color = if !r.active { p.font_colors[2] } else if selected { p.font_colors[3] } else { p.font_colors[0] };
+        let ncell = r.text.split('\t').count();
         for (ci, cell) in r.text.split('\t').enumerate() {
-            let x = rect.x + 2 + cols.get(ci).copied().unwrap_or(0);
+            if !cols.is_empty() && ci >= cols.len() {
+                continue; // a cell without a column is data for sorting (the lobby's numeric rank), never drawn
+            }
+            if cols.get(ci).is_some_and(|&c| c < 0) {
+                continue; // a negative column offset hides the column (rankList keeps the player id in one)
+            }
+            let col_x = rect.x + 2 + cols.get(ci).copied().unwrap_or(0);
+            // a cell ends where the next column starts (clipColumnText), the last one at the control's edge
+            let end = if ci + 1 < ncell && ci + 1 < cols.len() { rect.x + 2 + cols[ci + 1] - 2 } else { rect.right() };
+            let mut x = col_x;
+            if aligns.get(ci).copied() == Some(2) {
+                // right-aligned: flush with the control's right edge, but never left of its own column
+                let w = text::text_width(&font, cell);
+                x = (rect.right() - 2 - w).max(col_x);
+            }
+            let old = surf.clip();
+            if clip_cols {
+                surf.set_clip(old.intersect(&Rect::new(col_x, y, (end - col_x).max(0), rh)));
+            }
             text::draw(surf, &font, x, y + 1, cell, &p.font_colors, with_alpha(color, a));
+            surf.restore_clip(old);
         }
     }
 }

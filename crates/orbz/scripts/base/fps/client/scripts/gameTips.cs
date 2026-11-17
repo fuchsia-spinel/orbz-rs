@@ -33,7 +33,8 @@ function gameTipsHud::show(%this, %fadeOut, %force)
         %force = 0;
     }
     %w = getWord(%this.getExtent(), 0);
-    %h = getWord(gameTipsText.getExtent(), 1) + 54;
+    // the text starts 48 down; the rest is the room under its last line, so it does not touch the rounded bottom edge
+    %h = getWord(gameTipsText.getExtent(), 1) + 48 + 28;
     %x = getWord(%this.getPosition(), 0);
     %y = getWord($pref::Video::resolution, 1) - 5 - %h;
     %this.resize(%x, %y, %w, %h);

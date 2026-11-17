@@ -22,7 +22,21 @@ import struct
 # ASCII-only on purpose: the game's implementation scans bytes, so `\s`, `\b` and case folding must not know about Latin-1
 _REF = re.compile(r'(?i)\b(terrainFile|interiorFile|shapeName)\s*=\s*"([^"]*)"', re.ASCII)
 _INFO = re.compile(r'new ScriptObject\(MissionInfo\) \{(.*?)\};', re.S)
-_FIELD = re.compile(r'(?i)\b(\w+)\s*=\s*"([^"]*)"', re.ASCII)
+_FIELD = re.compile(r'(?i)\b(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"', re.ASCII)
+_ESC = re.compile(r"\\([^A-Za-z0-9])")
+
+
+def unescape(v):
+    """The script's own quoting: a name saved as Frickin\\' Freezin\\' is Frickin' Freezin'. Repeated until nothing changes, so a
+    doubled escape cannot leave a backslash behind."""
+    for _ in range(4):
+        w = _ESC.sub(r"\1", v)
+        if w == v:
+            break
+        v = w
+    return v
+
+
 MISSING = 0xFFFFFFFFFFFFFFFF
 
 
@@ -127,4 +141,28 @@ def course_info(tree, mission_rel):
     fields = {k.lower(): v for k, v in _FIELD.findall(m.group(1))}
     if "sortindex" not in fields:
         return None
-    return {"name": fields.get("name", ""), "sort": fields["sortindex"], "image": fields.get("image", "")}
+    return {"name": unescape(fields.get("name", "")), "sort": fields["sortindex"], "image": fields.get("image", "")}
+
+
+def _group(text, name):
+    """The body of `new SimGroup(name) { ... }` (brace matched), or ''."""
+    m = re.search(r'(?i)new\s+SimGroup\(\s*%s\s*\)\s*\{' % re.escape(name), text)
+    if not m:
+        return ""
+    i, depth = m.end(), 1
+    while depth and i < len(text):
+        c = text[i]
+        depth += (c == "{") - (c == "}")
+        i += 1
+    return text[m.end():i]
+
+
+def course_targets(tree, mission_rel):
+    """How many targets must be hit to finish the course (the `targets` group; bonus targets are not counted), or None."""
+    mp = tree.find(mission_rel)
+    if mp is None:
+        return None
+    with open(mp, "rb") as f:
+        text = f.read().decode("latin-1")
+    g = _group(text, "targets")
+    return len(re.findall(r'(?i)\btargetPoints\s*=', g)) if g else None

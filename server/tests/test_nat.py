@@ -183,6 +183,22 @@ class Brokering(NatBase):
         self.assertEqual(list(self.app.registry.entries), [("127.0.0.1", h2.port)])
         self.assertNotEqual(old, list(self.app.registry.entries))
 
+    def test_a_plain_listing_from_before_the_mapping_was_known_is_replaced_not_doubled(self):
+        # the first beat (no nonce yet) lists the game at the address the master sees; the next one, with the nonce, lists the
+        # mapped address. The game must be listed once.
+        self.assertEqual(self.m("heartbeat^28000", self.host_tok), "1")
+        self.assertEqual(list(self.app.registry.entries), [("127.0.0.1", 28000)])
+        h = self.hosted()
+        self.assertEqual(list(self.app.registry.entries), [("127.0.0.1", h.port)])
+
+    def test_unlist_by_nonce_also_drops_a_plain_listing_of_the_same_game(self):
+        self.assertEqual(self.m("heartbeat^28000", self.host_tok), "1")
+        h = self.hosted()
+        self.assertEqual(self.app.registry.entries.keys() == {("127.0.0.1", h.port)}, True)
+        self.assertEqual(self.m("heartbeat^28000", self.host_tok), "1")           # a stray plain beat
+        self.assertEqual(self.m("unlist^28000^%s" % h.hexnonce(), self.host_tok), "1")
+        self.assertEqual(self.app.registry.entries, {})
+
     def test_unlist_by_nonce(self):
         h = self.hosted()
         self.assertEqual(self.m("unlist^28000^%s" % h.hexnonce(), self.client_tok), "0^1")      # not his

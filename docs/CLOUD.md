@@ -164,24 +164,30 @@ Steps:
 4. `cp .env.example .env`, set `DOMAIN` and `ACME_EMAIL`, then `docker compose up -d --build`. The first certificate takes under a minute once DNS resolves
    (port 80 must be reachable for it). `docker compose logs -f` shows both services.
 5. Check from your own computer: `python -m orbz_server check --url https://<DOMAIN> --name <a test player>` (creates nothing; it logs in), or open `https://<DOMAIN>/` in a browser.
+6. **The admin page.** `docker compose logs orbz | grep "setup code"` prints a one-time setup code; open `https://<DOMAIN>/admin`, enter it with the administrator's user name, e-mail address and a long unique password (12+ characters). There is no second factor, so the password is the only protection; if you always manage the server from the same address, uncomment the `@admin_outsiders` lines in `deploy/Caddyfile` and `docker compose restart caddy` to hide `/admin` from everyone else. Forgotten password: `docker compose exec orbz orbz-admin admin-web reset`.
 
 Day to day (all from `server/deploy`):
 
     docker compose exec orbz orbz-admin admin players list              # any `admin ...` command
     docker compose exec orbz orbz-admin backup /data/backups/orbz-$(date +%a).sqlite
     docker compose cp orbz:/data/backups ./backups                        # then copy off the droplet; also consider DigitalOcean's droplet backups
-    docker compose cp ./web/. orbz:/data/web/                             # website pictures made with `web-assets` on your own computer
+    docker compose cp ./web/. orbz:/data/web/                             # website pictures made with `web-assets` on your own computer (below)
+    docker compose restart orbz                                           # the site reads the pictures when it starts
+    docker compose exec orbz orbz-admin config set web_download_url https://example.com/orbz.zip   # any setting, checked before it is saved; then restart orbz
     sh update.sh                                                          # update with a backup first and an automatic rollback (below)
 
 **Adding courses (high-score boards).** With `COURSES_MODE=strict` (the default) scores are accepted only for courses on the server's verified list, and a course is
 identified by a digest of its mission file plus every terrain, interior, shape and script it uses, so the server needs those files once to compute it. Do it from the
 same files your players have (the base game, plus each course pack on top):
 
+    docker compose exec orbz mkdir -p /data/courses                             # only needed on images built before this was added to the entrypoint
     docker compose cp /path/to/Orbz orbz:/data/courses/Orbz                     # the folder that contains fps/
     docker compose cp /path/to/coursepackv6 orbz:/data/courses/pack
     docker compose exec orbz orbz-admin admin courses import /data/courses/Orbz --extra /data/courses/pack
     docker compose exec orbz orbz-admin admin courses list                      # check the names and counts
-    docker compose exec orbz rm -rf /data/courses                               # the files are not needed afterwards
+    # the files are not needed afterwards (docker cp wrote them as root and the server's user has no privileges, so remove them from a throwaway container;
+    # the volume is called <project>_orbz-data, see `docker volume ls`; not run here):
+    docker run --rm -v orbz_orbz-data:/data alpine rm -rf /data/courses
 
 `import` adds every mission that has a MissionInfo block and skips (and reports) any whose files are missing. Run it again after adding another pack; existing courses are kept.
 A course that a player's files change (a modded copy) has a different digest and so a board of its own; it is not on the list until you import it. Alternatively set
@@ -189,6 +195,18 @@ A course that a player's files change (a modded copy) has a different digest and
 Courses list (or `admin courses approve <digest>`) turns it into a verified one. Leave `learn` on and anybody can create boards, so switch back to `strict` once you have what you want.
 Not verified here: the digest of a real course pack against your running game on your machine beyond the checks in the Python and end-to-end tests; if a board stays empty
 for a course you imported, compare `admin courses list` with the course's digest in the game's log.
+
+**Website pictures (course thumbnails, logo, medals) and the Solo challenge names.** The game's artwork is not part of this package, so the site shows plain boxes until you
+make the pictures from your own copy of the game. Do it on the computer that has the game and this folder (it needs `crates/orbz/scripts`, which holds the challenge list the
+original ships only compiled), then copy the result to the droplet:
+
+    cd orbz-rs/server
+    pip install pillow            # optional: shrinks the 61 course pictures from 1024x768 to thumbnails (without it they are copied as they are)
+    python -m orbz_server web-assets "C:\path\to\Orbz" --extra "C:\path\to\coursepackv6" --out web
+    # then copy the folder `web` to the droplet (scp -r web root@<droplet>:~/web), and on the droplet:
+    docker compose cp ~/web/. orbz:/data/web/ && docker compose restart orbz
+
+Not run against your real files here (the tests use small stand-ins), so read the `note:` lines it prints: they name any picture it could not find.
 
 Settings live in `/data/orbz-server.json` inside the `orbz-data` volume (written on first start from `.env`; every key is in `server/orbz-server.example.json`
 and `server/orbz_server/config.py`). The slim image has no editor: `docker compose cp orbz:/data/orbz-server.json .`, edit, `docker compose cp orbz-server.json orbz:/data/`,

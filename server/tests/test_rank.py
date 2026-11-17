@@ -192,6 +192,41 @@ class Matches(unittest.TestCase):
         self.assertEqual(p("result^12345^windows^3^3^2^1^100^10^2^50^5"), "0^2")               # too short
         self.assertEqual(p("result^12345^windows^300^3^3^1^100^10^2^50"), "0^2")               # truncated
 
+    def test_implausible_results_are_refused(self):
+        p, b = self.post, self.toks["bravoxx"]
+        # reporter (account 1) is not among the players
+        self.assertEqual(p("result^12345^windows^300^3^2^2^100^10^3^50^5"), "0^6")
+        self.assertEqual(p("result^12345^windows^300^3^2^2^100^10^3^50^5", tok=b), "1")        # bravoxx is player 2
+        # scores / targets beyond what the rounds allow, and a match in which nothing happened
+        self.assertEqual(p("result^12345^windows^300^3^2^1^99999999^10^2^50^5"), "0^7")
+        self.assertEqual(p("result^12345^windows^300^3^2^1^100^100000^2^50^5"), "0^7")
+        self.assertEqual(p("result^12345^windows^300^3^2^1^0^0^2^0^0"), "0^7")
+        # round count and time per round
+        self.assertEqual(p("result^12345^windows^300^0^2^1^100^10^2^50^5"), "0^2")
+        self.assertEqual(p("result^12345^windows^300^101^2^1^100^10^2^50^5"), "0^2")
+        self.assertEqual(p("result^12345^windows^30^20^2^1^100^10^2^50^5"), "0^2")
+        self.e.cfg.result_reporter_must_play = False
+        self.assertEqual(p("result^12345^windows^300^3^2^2^101^10^3^50^5"), "1")
+
+    def test_match_score_is_bounded_by_the_targets_hit(self):
+        p = self.post
+        # 3 targets: at most 3 * (1000 + 150 + 950) + 25 * 3 = 6375 with the default limits
+        self.assertEqual(p("result^12345^windows^300^3^2^1^6375^3^2^0^0"), "1")
+        self.assertEqual(p("result^12345^windows^300^3^2^1^6376^3^2^0^0"), "0^7")
+        # a long streak is worth a lot more than the old flat limit: 65 targets in one round
+        self.assertEqual(p("result^12345^windows^300^1^2^1^90000^65^2^500^20"), "1")
+        self.assertEqual(p("result^12345^windows^300^1^2^1^100^0^2^0^0"), "0^7")        # points without any target hit
+        self.assertEqual(p("result^12345^windows^300^1^2^1^-5^1^2^3^1"), "0^7")          # negative
+
+    def test_same_group_cannot_farm_rating(self):
+        self.e.cfg.rated_matches_per_group_per_hour = 3
+        for i in range(3):
+            self.assertEqual(self.post("result^12345^windows^300^3^2^1^%d^10^2^50^5" % (100 + i)), "1")
+        self.assertEqual(self.post("result^12345^windows^300^3^2^1^500^10^2^50^5"), "0^3")
+        self.assertEqual(self.post("result^12345^windows^300^3^2^1^100^10^2^50^5"), "1")      # a retry is not a new match
+        # a different group is unaffected
+        self.assertEqual(self.post("result^12345^windows^300^3^2^1^100^10^3^50^5"), "1")
+
     def test_three_way_and_stats(self):
         self.post("result^12345^windows^300^3^2^1^100^10^2^50^5")
         self.assertEqual(self.post("result^12345^windows^400^3^4^1^10^1^2^20^2^3^20^9^0^5^0"), "1")

@@ -19,10 +19,15 @@ pub mod hitch;
 pub mod sdlwin;
 #[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
+pub mod winconsole;
 
 /// Embedded replacement scripts (shadow the files of the same path in the game's script tree).
 /// Scripts appended to a file of the game when it is loaded (the original stays untouched on disk).
-pub const EXTENSIONS: &[(&str, &str)] = &[("fps/client/ui/soloDlg.gui", include_str!("../scripts/ext/courses.cs"))];
+pub const EXTENSIONS: &[(&str, &str)] = &[
+    ("fps/client/ui/soloDlg.gui", include_str!("../scripts/ext/courses.cs")),
+    ("fps/client/ui/mainMenuDlg.gui", include_str!("../scripts/ext/mainMenu.cs")),
+];
 
 /// Registers the [`EXTENSIONS`]: each becomes an overlay of "original file + extension". Call once the roots are set.
 pub fn extend_originals(it: &mut Interp) {

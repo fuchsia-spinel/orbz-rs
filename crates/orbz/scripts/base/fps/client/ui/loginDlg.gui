@@ -147,6 +147,8 @@ function loginDlg::show(%this)
         Canvas.pushDialog(%this);
         %this.updateWindow();
         %this.showControls();
+        // the field shows the variable it is bound to, so a saved password has to be put there
+        $Client::orsPassword = $pref::Player::password;
         loginPasswordEdit.setValue($pref::Player::password);
         if ($pref::Player::RegisteredName && $pref::Player::Name !$= "")
         {

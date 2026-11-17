@@ -189,7 +189,10 @@ function clientReturningToLobby()
     loadingGui.fadeOut = 0;
     loadingGui.skipLoadingWindow = 1;
     lobbyGui.fadeIn = 0;
-    loadingGui.schedule($pref::Interface::fadeTime + 300, show, "Loading Lobby", 0);
+    // remembered so that ShowLobby can cancel it: the host is connected in-process, so the lobby can be ready before this fires,
+    // and a loading screen shown after that would never be hidden
+    cancel(loadingGui.returnShow);
+    loadingGui.returnShow = loadingGui.schedule($pref::Interface::fadeTime + 300, show, "Loading Lobby", 0);
 }
 
 function clientReturningToMainMenu()

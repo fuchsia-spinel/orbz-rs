@@ -164,6 +164,7 @@ function clientCmdShowLobby(%retailServer)
     {
         lobbyGui.retailServer = %retailServer;
     }
+    cancel(loadingGui.returnShow);
     loadingGui.hide();
     lobbyGui.schedule(400, show);
 }

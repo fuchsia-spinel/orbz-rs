@@ -15,6 +15,9 @@ UNKNOWN = "0^-1"
 
 # Verbs usable without a session. Everything else needs the bearer token from `validate`/`create`.
 _HASH = re.compile(r"^[0-9a-f]{64}\Z")
+# a finished Courses round cannot take less than a second nor more than a day
+MIN_COURSE_MS = 1000
+MAX_COURSE_MS = 24 * 3600 * 1000
 PUBLIC_VERBS = frozenset(["create", "validate", "getpass", "ver"])
 
 _CTRL = re.compile(r"[\x00-\x1f\x7f^]+")
@@ -44,6 +47,14 @@ def vercmp(a, b):
             return -1 if x < y else 1
         return -1 if str(x) < str(y) else 1
     return (len(pa) > len(pb)) - (len(pa) < len(pb))
+
+
+def score_ceiling(hits, cfg, factor=1.0):
+    """The most a player can have scored with `hits` target hits (see Config.score_max_target_points). Real play stays far
+    below it: it assumes every hit is worth the most, in one unbroken streak, with the farthest shot the map allows."""
+    hits = max(0, int(hits))
+    per = cfg.score_max_target_points + 150 + (max(0, cfg.score_max_shot_distance - 100) // 50) * 25
+    return int(factor * (hits * per + 25 * hits * (hits - 1) // 2))
 
 
 class Ctx:
@@ -248,6 +259,8 @@ class RankService:
             return self.fail(2)
         if duration < c.min_match_seconds or duration > c.max_match_seconds:
             return self.fail(2)
+        if not (1 <= int(rounds) <= c.max_rounds_per_match) or duration < c.min_seconds_per_round * int(rounds):
+            return self.fail(2)
         acct = "a%d" % ctx.session.player_id
         if self.th.limited("result", acct, c.results_per_account_per_min, 60, ctx.now) or \
                 self.th.limited("result", ctx.ip, c.results_per_account_per_min * 3, 60, ctx.now):
@@ -270,6 +283,17 @@ class RankService:
             rows.append({"id": int(pid), "score": int(score), "targets": max(0, int(targets)), "rating": float(p["rating"])})
         if len(rows) < 2:
             return self.fail(2)
+        # what no honest game can produce: a reporter who was not playing, scores beyond what the rounds allow, or a
+        # match in which nothing happened at all
+        rnd = int(rounds)
+        if c.result_reporter_must_play and ctx.session.player_id not in seen:
+            return self.fail(6)
+        if any(r["score"] < 0 or r["targets"] > c.max_targets_per_round * rnd or r["score"] > score_ceiling(r["targets"], c)
+               for r in rows):
+            return self.fail(7)
+        if all(r["score"] == 0 and r["targets"] == 0 for r in rows):
+            return self.fail(7)
+        group = ",".join(str(i) for i in sorted(seen))
         self.th.hit("result", acct, ctx.now)
         self.th.hit("result", ctx.ip, ctx.now)
         # a retried post of the same result must not count twice
@@ -277,6 +301,9 @@ class RankService:
                            .encode()).hexdigest()
         if self.db.scalar("SELECT 1 FROM matches WHERE sig = ? AND ts >= ?", (sig, ctx.now - 120)):
             return "1"
+        if self.th.limited("group", group, c.rated_matches_per_group_per_hour, 3600, ctx.now):
+            return self.fail(3)
+        self.th.hit("group", group, ctx.now)
         n, k = len(rows), float(c.elo_k)
         hi = max(r["score"] for r in rows)
         lo = min(r["score"] for r in rows)
@@ -394,15 +421,25 @@ class RankService:
         return "^".join(out)
 
     # ------------------------------------------------------------------ course high scores
+    def course_ceiling(self, row, ms):
+        """The highest score a finished round of this course can have (see score_ceiling). Bonus targets: one shows up every
+        30 s, so at most ms/30000 + 1 hits on them; without a time, 20."""
+        c = self.cfg
+        n = row["targets"] if (row is not None and row["targets"] is not None) else c.course_assumed_targets
+        bonus = (int(ms) // 30000 + 1) if (ms != "" and is_int(ms)) else 20
+        return score_ceiling(n + bonus, c, c.course_score_multiplier)
+
     def v_cscore(self, f, ctx):
-        """cscore^hash^name^player^score   (player 0 = only fetch)
-        -> 1^verified^yourBest^count^score^name^score^name...  (top 10), or 0^code.
+        """cscore^hash^name^player^score^ms   (player 0 = only fetch; score and ms may be empty)
+        -> 1^verified^yourBest^count^score^name^score^name...^yourBestMs^count^ms^name^ms^name...   (top 10 of each), or 0^code.
         `hash` is the course digest (coursehash.py). In strict mode only imported courses are verified: asking about an
-        unknown digest answers verified 0 with no scores, and posting a score for one fails with 0^3."""
-        h, name, player, score = (self.field(f, i) for i in range(4))
+        unknown digest answers verified 0 with no scores, and posting a score for one fails with 0^3.
+        `ms` is the time a finished round took (milliseconds); only the fastest per player and course is kept. Older clients
+        send no `ms` and ignore the times at the end of the answer."""
+        h, name, player, score, ms = (self.field(f, i) for i in range(5))
         if not _HASH.match(h):
             return self.fail(2)
-        row = self.db.one("SELECT approved FROM courses WHERE hash = ?", (h,))
+        row = self.db.one("SELECT approved, targets FROM courses WHERE hash = ?", (h,))
         pid = None
         if is_int(player) and int(player) > 0:
             p = self._own(player, ctx)
@@ -410,8 +447,12 @@ class RankService:
                 return self.fail(9)
             pid = p["id"]
             if score != "":
-                if not (is_int(score) and 0 < int(score) <= self.cfg.max_solo_score):
+                if not (is_int(score) and 0 < int(score)):     # the ceiling below is the upper bound
                     return self.fail(2)
+                if ms != "" and not (is_int(ms) and MIN_COURSE_MS <= int(ms) <= MAX_COURSE_MS):
+                    return self.fail(2)
+                if int(score) > self.course_ceiling(row, ms):
+                    return self.fail(7)
                 if row is None and self.cfg.courses_mode == "learn":
                     acct = "a%d" % ctx.session.player_id
                     if self.th.limited("newmap", acct, self.cfg.new_maps_per_account_per_hour, 3600, ctx.now):
@@ -419,24 +460,35 @@ class RankService:
                     self.th.hit("newmap", acct, ctx.now)
                     self.db.x("INSERT OR IGNORE INTO courses (hash, name, sort, approved, first_seen) VALUES (?,?,0,1,?)",
                               (h, clean(name)[:48], ctx.now))
-                    row = self.db.one("SELECT approved FROM courses WHERE hash = ?", (h,))
+                    row = self.db.one("SELECT approved, targets FROM courses WHERE hash = ?", (h,))
                 if row is None or not row["approved"]:
                     return self.fail(3)
                 old = self.db.scalar("SELECT score FROM course_scores WHERE player_id = ? AND hash = ?", (pid, h))
                 if old is None or int(score) > old:
                     self.db.x("INSERT OR REPLACE INTO course_scores (player_id, hash, score, ts) VALUES (?,?,?,?)",
                               (pid, h, int(score), ctx.now))
+                if ms != "":
+                    oldms = self.db.scalar("SELECT ms FROM course_times WHERE player_id = ? AND hash = ?", (pid, h))
+                    if oldms is None or int(ms) < oldms:
+                        self.db.x("INSERT OR REPLACE INTO course_times (player_id, hash, ms, ts) VALUES (?,?,?,?)",
+                                  (pid, h, int(ms), ctx.now))
         verified = 1 if (row is not None and row["approved"]) else 0
-        best = ""
+        best = best_ms = ""
         if pid is not None:
             best = self.db.scalar("SELECT score FROM course_scores WHERE player_id = ? AND hash = ?", (pid, h), "")
-        top = []
+            best_ms = self.db.scalar("SELECT ms FROM course_times WHERE player_id = ? AND hash = ?", (pid, h), "")
+        top = fast = []
         if verified:
             top = self.db.q("SELECT s.score, p.name FROM course_scores s JOIN players p ON p.id = s.player_id "
                             "WHERE s.hash = ? AND p.disabled = 0 ORDER BY s.score DESC, s.ts ASC LIMIT 10", (h,))
+            fast = self.db.q("SELECT s.ms, p.name FROM course_times s JOIN players p ON p.id = s.player_id "
+                             "WHERE s.hash = ? AND p.disabled = 0 ORDER BY s.ms ASC, s.ts ASC LIMIT 10", (h,))
         out = ["1", str(verified), str(best), str(len(top))]
         for t in top:
             out += [str(t["score"]), clean(t["name"])]
+        out += [str(best_ms), str(len(fast))]
+        for t in fast:
+            out += [str(t["ms"]), clean(t["name"])]
         return "^".join(out)
 
     # ------------------------------------------------------------------ version / messages

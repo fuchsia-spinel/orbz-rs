@@ -218,6 +218,10 @@ fn register_console(it: &mut Interp) {
     it.register_fn("eval", |it, a| it.eval_str(&s(a, 0)));
     it.register_fn("exec", |it, a| Value::from(it.exec_file(&s(a, 0))));
     it.register_fn("compile", |_, _| Value::Num(1.0));
+    // the ban list belongs to dedicated servers, which this port does not have: saving it is a no-op
+    it.register_ns_fn("BanList", "export", |_, _| Value::Num(1.0));
+    it.register_ns_fn("BanList", "add", |_, _| Value::default());
+    it.register_ns_fn("BanList", "removeBan", |_, _| Value::default());
     it.register_fn("quit", |it, _| {
         it.quit = true;
         Value::default()
@@ -558,10 +562,22 @@ fn register_math(it: &mut Interp) {
         it.seed_random(n(a, 0) as u64);
         Value::default()
     });
-    it.register_fn("getgaussianrandom", |it, _| {
+    // getGaussianRandom([mean [, sigma [, min [, max]]]]): a normal sample
+    // mean + sigma*z, clamped to [min, max] when those are given.
+    it.register_fn("getgaussianrandom", |it, a| {
         let u1 = (it.random_u32() as f64 + 1.0) / 4294967297.0;
         let u2 = it.random_u32() as f64 / 4294967296.0;
-        Value::Num((-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos())
+        let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+        let mean = if a.is_empty() { 0.0 } else { n(a, 0) };
+        let sigma = if a.len() < 2 { 1.0 } else { n(a, 1) };
+        let mut v = mean + sigma * z;
+        if a.len() >= 4 {
+            let (lo, hi) = (n(a, 2), n(a, 3));
+            if lo <= hi {
+                v = v.max(lo).min(hi);
+            }
+        }
+        Value::Num(v)
     });
     // vectors (space separated floats)
     fn vec3(v: &Value) -> [f64; 3] {

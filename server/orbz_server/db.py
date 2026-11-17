@@ -51,13 +51,19 @@ CREATE TABLE IF NOT EXISTS maps (
 );
 CREATE TABLE IF NOT EXISTS courses (
     hash TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL DEFAULT 0,
-    approved INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL
+    approved INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL,
+    targets INTEGER                      -- non-bonus targets (set when imported from a game folder); NULL = not known
 );
 CREATE TABLE IF NOT EXISTS course_scores (
     player_id INTEGER NOT NULL, hash TEXT NOT NULL, score INTEGER NOT NULL, ts INTEGER NOT NULL,
     PRIMARY KEY (player_id, hash)
 );
 CREATE INDEX IF NOT EXISTS course_top ON course_scores (hash, score);
+CREATE TABLE IF NOT EXISTS course_times (
+    player_id INTEGER NOT NULL, hash TEXT NOT NULL, ms INTEGER NOT NULL, ts INTEGER NOT NULL,
+    PRIMARY KEY (player_id, hash)
+);
+CREATE INDEX IF NOT EXISTS course_fast ON course_times (hash, ms);
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
     header TEXT NOT NULL, body TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1
@@ -66,11 +72,7 @@ CREATE TABLE IF NOT EXISTS admin_user (
     id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, email TEXT NOT NULL, pass_hash TEXT NOT NULL,
     created INTEGER NOT NULL, last_login INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS admin_pending (
-    token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL, created INTEGER NOT NULL, ip TEXT NOT NULL,
-    otp_hash TEXT NOT NULL, otp_expires INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
-    sent INTEGER NOT NULL DEFAULT 1, last_sent INTEGER NOT NULL, data TEXT NOT NULL DEFAULT ''
-);
+DROP TABLE IF EXISTS admin_pending;   -- the e-mailed sign-in codes of an earlier version
 CREATE TABLE IF NOT EXISTS admin_sessions (
     token_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, last_seen INTEGER NOT NULL, ip TEXT NOT NULL
 );
@@ -101,6 +103,12 @@ class Database:
                     pass
             self.conn.execute("PRAGMA foreign_keys = ON")
             self.conn.executescript(SCHEMA)
+            if "targets" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(courses)").fetchall()]:
+                self.conn.execute("ALTER TABLE courses ADD COLUMN targets INTEGER")
+            # course names imported by an earlier version kept the script's quoting (Frickin\' Freezin\')
+            from .coursehash import unescape
+            for r in self.conn.execute("SELECT hash, name FROM courses WHERE instr(name, char(92)) > 0").fetchall():
+                self.conn.execute("UPDATE courses SET name = ? WHERE hash = ?", (unescape(r["name"]), r["hash"]))
 
     def q(self, sql, args=()):
         with self.lock:

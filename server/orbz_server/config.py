@@ -47,6 +47,26 @@ class Config:
     min_match_seconds: int = 20
     max_match_seconds: int = 21600
     max_players_per_match: int = 32
+    # plausibility limits on posted match results (the server cannot replay a match, so these only catch the impossible)
+    result_reporter_must_play: bool = True   # the account posting a result must be one of the players in it
+    max_rounds_per_match: int = 100
+    min_seconds_per_round: int = 5
+    max_targets_per_round: int = 500
+    # The most one target hit can be worth, from the game's own scoring (game.cs targetHit; tools/e2e/maxscore.py measures
+    # it): target points (official courses: 100..300, a Money Ball doubles the next hit; 1000 leaves room for modded courses)
+    # + 25 per target already hit in the unbroken streak + 25 per 50 m of shot beyond 100 m (2000 m covers any map) + 150
+    # for a second target in the same shot. A player who hit n targets cannot have more than
+    #     n * (points + 150 + distance bonus) + 25 * n * (n - 1) / 2
+    # (one unbroken streak is the best case; the streak restarts every round, which only lowers it).
+    score_max_target_points: int = 1000
+    score_max_shot_distance: int = 2000
+    # Courses pay course_score_multiplier times that at the very start of a round (ext/courses.cs $Course::startMultiplier,
+    # falling to 1x); keep the two numbers equal. A course's non-bonus target count is stored when an administrator imports
+    # it; for one the server has not imported (courses_mode = learn) it assumes this many. One bonus target appears every
+    # 30 s, so a round that took `ms` can have at most ms/30000 + 1 bonus hits (20 when no time was sent).
+    course_score_multiplier: float = 2.0
+    course_assumed_targets: int = 150
+    rated_matches_per_group_per_hour: int = 30   # the same set of players can only gain/lose rating this often (farming)
     results_per_account_per_min: int = 20
     new_maps_per_account_per_hour: int = 30
     max_challenge: int = 200
@@ -102,12 +122,12 @@ class Config:
     web_requests_per_minute: int = 300  # per address, pages only (pictures and the stylesheet are not counted); 0 = no limit
 
     # ---- admin page (adminweb.py): /admin on the same HTTPS port -----------------------------------------------------
-    # The first visit creates the one administrator (name, password, e-mail). Every sign-in then needs a one-time code that is
-    # e-mailed to that address, so smtp_host and mail_from must be set. Player accounts have no such second step.
+    # The first visit creates the one administrator (name, password, e-mail). Sign-in is user name + password only (no second
+    # factor), so use a long unique password and consider limiting /admin to your own address in the proxy (docs/CLOUD.md).
+    # The e-mail address is used for a notice when the password changes (needs smtp_host / mail_from; nothing else depends on it).
     admin_enabled: bool = True
     admin_setup_code_required: bool = True   # first-time setup also needs the code printed in the server log (see docs); false =
                                              # whoever reaches /admin first creates the account, so only do that on a private network
-    admin_otp_minutes: int = 10              # how long an e-mailed code is good for
     admin_idle_minutes: int = 30             # a signed-in admin is signed out after this long without a request ...
     admin_session_hours: int = 8             # ... or this long after signing in, whichever comes first
     admin_min_password: int = 12
@@ -129,8 +149,8 @@ class Config:
             raise ValueError("bad port")
         if self.session_ttl < 60 or self.session_max_age < self.session_ttl:
             raise ValueError("session_ttl must be >= 60 and <= session_max_age")
-        if not (1 <= self.admin_otp_minutes <= 60) or not (1 <= self.admin_idle_minutes <= 1440) or not (1 <= self.admin_session_hours <= 168):
-            raise ValueError("bad admin_otp_minutes / admin_idle_minutes / admin_session_hours")
+        if not (1 <= self.admin_idle_minutes <= 1440) or not (1 <= self.admin_session_hours <= 168):
+            raise ValueError("bad admin_idle_minutes / admin_session_hours")
         if not (8 <= self.admin_min_password <= 64):
             raise ValueError("admin_min_password must be 8..64")
         if not (10 <= self.web_page_size <= 100):

@@ -4,7 +4,7 @@
 set -eu
 DATA="${ORBZ_DATA:-/data}"
 CFG="$DATA/orbz-server.json"
-mkdir -p "$DATA/tls" "$DATA/web" "$DATA/backups"
+mkdir -p "$DATA/tls" "$DATA/web" "$DATA/backups" "$DATA/courses"
 
 if [ "${1:-serve}" = "serve" ]; then
   if [ ! -s "$DATA/tls/server.pem" ] || [ ! -s "$DATA/tls/server.key" ]; then
@@ -27,12 +27,13 @@ cfg = {
     "web_dir": d + "/web",
     "web_site_name": os.environ.get("ORBZ_SITE_NAME", "Orbz")[:40] or "Orbz",
     "public_url": os.environ.get("ORBZ_PUBLIC_URL", ""),
+    "web_download_url": os.environ.get("ORBZ_DOWNLOAD_URL", ""),
     "courses_mode": os.environ.get("ORBZ_COURSES_MODE", "strict"),
     "maps_mode": os.environ.get("ORBZ_MAPS_MODE", "learn"),
     # the reverse proxy (the only thing that can reach the HTTPS port) says who the player is
     "trust_proxy_header": os.environ.get("ORBZ_TRUST_PROXY_HEADER", "X-Forwarded-For"),
 }
-# mail: password resets, the admin page's one-time codes, and alerts by email
+# mail: password resets, a notice when the admin password changes, and alerts by email
 if os.environ.get("ORBZ_SMTP_HOST"):
     cfg["smtp_host"] = os.environ["ORBZ_SMTP_HOST"]
     cfg["smtp_port"] = int(os.environ.get("ORBZ_SMTP_PORT", "587"))

@@ -163,3 +163,22 @@ fn sim_time_follows_the_simulation_clock_in_seconds() {
     assert_eq!(it.get_global("mark").as_num(), 2.5, "inside an event it is the event's time");
     assert_eq!(it.eval_str("return $Sim::Time;").as_num(), 4.0, "afterwards it is the time advanced to");
 }
+
+#[test]
+fn gaussian_random_honours_mean_sigma_and_clamp() {
+    let mut it = Interp::new();
+    it.eval_str("setRandomSeed(7);");
+    let (mut sum, n) = (0.0, 2000);
+    for _ in 0..n {
+        let v = it.eval_str("return getGaussianRandom(60, 10, 0, 100);").as_num();
+        assert!((0.0..=100.0).contains(&v));
+        sum += v;
+    }
+    let mean = sum / n as f64;
+    assert!((mean - 60.0).abs() < 1.5, "mean was {}", mean);
+    for _ in 0..200 {
+        let v = it.eval_str("return getGaussianRandom(95, 50, 0, 100);").as_num();
+        assert!((0.0..=100.0).contains(&v), "clamped, got {}", v);
+    }
+    assert_eq!(it.eval_str("return getGaussianRandom(42, 0, 0, 100);").as_num(), 42.0);
+}

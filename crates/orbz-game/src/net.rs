@@ -36,7 +36,9 @@ use torquescript::{Interp, ObjId, Value};
 
 /// Ghost ids start here (the interpreter's own counters stay far below).
 pub const GHOST_BASE: ObjId = 0x4000_0000;
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
+
+pub mod predict;
 pub const fn ghost_id(host: ObjId) -> ObjId {
     GHOST_BASE + host
 }
@@ -59,6 +61,7 @@ const S_MOVES: u8 = 0x50;
 const S_CAM: u8 = 0x60;
 const S_CAM_FORCE: u8 = 0x61;
 const S_CONTROL: u8 = 0x62;
+const S_OWNBALL: u8 = 0x63;
 const S_SOUND: u8 = 0x70;
 const C_CMD: u8 = 0x10;
 const C_AIM: u8 = 0x11;
@@ -76,6 +79,8 @@ const GHOSTED: &[&str] = &[
     "audioemitter", "missionarea",
 ];
 const MAX_DATAGRAM_MOVES: usize = 14;
+/// the transport refuses unreliable messages over 1000 bytes: the records of one datagram stay under this
+const DATAGRAM_MOVES_BYTES: usize = 900;
 const FULL_EVERY_MS: u64 = 500;
 const FIELD_CHECK_EVERY_MS: u64 = 125;
 const AIM_EVERY_MS: u64 = 16;
@@ -118,6 +123,7 @@ pub fn mp(it: &Interp) -> Rc<Mp> {
 
 pub fn install(it: &mut Interp) {
     it.ext_insert(Rc::new(Mp(RefCell::new(MpInner::default()))));
+    predict::install(it);
 }
 
 struct HostPeer {
@@ -125,6 +131,7 @@ struct HostPeer {
     ghosting: bool,
     ghosts: HashMap<ObjId, GhostRec>,
     control_sent: Option<ObjId>,
+    own_sent: Option<ObjId>,
     cam_sent: Option<CamRec>,
     /// the camera direction the host last wrote from the client's input (or the client was last told)
     cam_ref: Option<(f32, f32)>,
@@ -148,6 +155,18 @@ struct MoveRec {
     xf: Xform,
     prev: Option<V3>,
     spin: Option<SpinRec>,
+    ball: Option<BallRec>,
+}
+
+/// What a client needs to run a ball's motion itself from the host's state: see `predict`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct BallRec {
+    vel: V3,
+    /// frozen 1, sticky 2, heavy 4, buoyant 8, magnetic 16, stopped 32, stuck 64, under water 128
+    flags: u8,
+    /// the ball's `setVelocity` counter and the ticks it has moved since (see `ball::BallState`)
+    impulse: u8,
+    k: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -183,6 +202,8 @@ pub struct ClientSide {
     pub control: Option<ObjId>,
     ghosts: HashSet<ObjId>,
     last_move_at: u64,
+    /// when (client time, ms) the host's latest physics tick is taken to have happened: a smoothed arrival time, see `advance_phase`
+    move_phase: Option<(f64, u32, u32)>,
     last_move_seq: u32,
     aim_sent: (f32, f32),
     aim_sent_at: u64,
@@ -300,7 +321,7 @@ fn get_mat(r: &mut Rd) -> Option<Mat3> {
 }
 
 fn put_move(w: &mut Wr, m: &MoveRec) {
-    let flags = (m.prev.is_some() as u8) | ((m.spin.is_some() as u8) << 1);
+    let flags = (m.prev.is_some() as u8) | ((m.spin.is_some() as u8) << 1) | ((m.ball.is_some() as u8) << 2);
     w.u8(flags);
     put_xf(w, &m.xf);
     if let Some(p) = m.prev {
@@ -311,6 +332,12 @@ fn put_move(w: &mut Wr, m: &MoveRec) {
         put_mat(w, &s.cur);
         put_v3(w, s.omega);
     }
+    if let Some(b) = &m.ball {
+        put_v3(w, b.vel);
+        w.u8(b.flags);
+        w.u8(b.impulse);
+        w.u32(b.k);
+    }
 }
 
 fn get_move(r: &mut Rd) -> Option<MoveRec> {
@@ -318,7 +345,8 @@ fn get_move(r: &mut Rd) -> Option<MoveRec> {
     let xf = get_xf(r)?;
     let prev = if flags & 1 != 0 { Some(get_v3(r)?) } else { None };
     let spin = if flags & 2 != 0 { Some(SpinRec { prev: get_mat(r)?, cur: get_mat(r)?, omega: get_v3(r)? }) } else { None };
-    Some(MoveRec { xf, prev, spin })
+    let ball = if flags & 4 != 0 { Some(BallRec { vel: get_v3(r)?, flags: r.u8()?, impulse: r.u8()?, k: r.u32()? }) } else { None };
+    Some(MoveRec { xf, prev, spin, ball })
 }
 
 fn put_props(w: &mut Wr, p: &Props, host_now: u64) {
@@ -357,7 +385,21 @@ fn move_of(it: &Interp, id: ObjId) -> MoveRec {
         xf: b.xf.get(&id).copied().unwrap_or_else(|| parse_xform(&it.get_field(id, "position").as_string(), &it.get_field(id, "rotation").as_string())),
         prev: b.prev_pos.get(&id).copied(),
         spin: b.spin.get(&id).map(|s| SpinRec { prev: s.prev, cur: s.cur, omega: s.omega }),
+        ball: if is_ball_class(it, id) { Some(ball_rec_of(it, id)) } else { None },
     }
+}
+
+fn is_ball_class(it: &Interp, id: ObjId) -> bool {
+    it.objects.get(&id).map(|o| o.class.eq_ignore_ascii_case("ball")).unwrap_or(false)
+}
+
+fn ball_rec_of(it: &Interp, id: ObjId) -> BallRec {
+    ball::with_state(it, id, |s| BallRec {
+        vel: s.vel,
+        flags: (s.frozen as u8) | ((s.sticky as u8) << 1) | ((s.heavy as u8) << 2) | ((s.buoyant as u8) << 3) | ((s.magnetic as u8) << 4) | ((s.stopped as u8) << 5) | ((s.stuck as u8) << 6) | ((s.under_water as u8) << 7),
+        impulse: s.impulse,
+        k: s.k,
+    })
 }
 
 fn props_of(it: &Interp, id: ObjId, is_ball: bool) -> Props {
@@ -491,6 +533,7 @@ pub fn host_accept(it: &mut Interp, peer: u32, hello: &[u8], address: &str, who:
                 ghosting: false,
                 ghosts: HashMap::new(),
                 control_sent: None,
+                own_sent: None,
                 cam_sent: None,
                 cam_ref: None,
                 aim: (0.0, 0.0),
@@ -858,16 +901,29 @@ fn host_sync_peer(it: &Interp, peer: u32, full_snapshot: bool) {
         }
     }
     // transforms: datagrams, every tick
-    for chunk in moves.chunks(MAX_DATAGRAM_MOVES) {
+    // a datagram holds at most MAX_DATAGRAM_MOVES records and stays under what the transport carries (a ball's record is ~160 bytes)
+    let mut at = 0;
+    while at < moves.len() {
+        let mut body = Wr(Vec::new());
+        let mut n = 0usize;
+        while at + n < moves.len() && n < MAX_DATAGRAM_MOVES {
+            let (id, mv) = &moves[at + n];
+            let mut rec = Wr(Vec::new());
+            rec.u32(*id);
+            put_move(&mut rec, mv);
+            if n > 0 && body.0.len() + rec.0.len() > DATAGRAM_MOVES_BYTES {
+                break;
+            }
+            body.0.extend_from_slice(&rec.0);
+            n += 1;
+        }
+        at += n;
         seq = seq.wrapping_add(1);
         let mut w = Wr::new(S_MOVES);
         w.u32(seq);
         w.u32(now as u32);
-        w.u8(chunk.len() as u8);
-        for (id, mv) in chunk {
-            w.u32(*id);
-            put_move(&mut w, mv);
-        }
+        w.u8(n as u8);
+        w.0.extend_from_slice(&body.0);
         out.push(Out { peer, reliable: false, data: w.0 });
     }
     // ... and in full on the reliable stream every half second, for what a lost datagram left behind
@@ -893,6 +949,14 @@ fn host_sync_peer(it: &Interp, peer: u32, full_snapshot: bool) {
         hp.control_sent = control;
         hp.cam_sent = None;
         hp.cam_ref = None;
+    }
+    // which ball is this player's: the client may predict it (`predict`)
+    let own = it.find_object(&it.get_field(hp.conn, "Ball")).filter(|b| is_ball_class(it, *b));
+    if own != hp.own_sent {
+        let mut w = Wr::new(S_OWNBALL);
+        w.u32(own.unwrap_or(0));
+        out.push(Out { peer, reliable: true, data: w.0 });
+        hp.own_sent = own;
     }
     if let Some(cam) = control {
         let b = objs(it);
@@ -1077,6 +1141,7 @@ fn client_accepted(it: &mut Interp) {
             control: None,
             ghosts: HashSet::new(),
             last_move_at: it.sim_time,
+            move_phase: None,
             last_move_seq: 0,
             aim_sent: (f32::NAN, f32::NAN),
             aim_sent_at: 0,
@@ -1100,8 +1165,14 @@ pub fn client_disconnect(it: &mut Interp) {
     client_left(it);
 }
 
+/// One of the client's own physics ticks, for the ball it predicts (a no-op when it predicts none).
+pub fn predict_step(it: &mut Interp) {
+    predict::step(it);
+}
+
 /// Leaves the remote game: the ghosts go, and this interpreter is its own server again.
 pub fn client_left(it: &mut Interp) {
+    predict::reset(it);
     let ghosts: Vec<ObjId> = match mp(it).0.borrow_mut().client.take() {
         Some(c) => c.ghosts.into_iter().collect(),
         None => return,
@@ -1123,10 +1194,15 @@ fn drop_ghost(it: &mut Interp, gid: ObjId) {
     b.spin.remove(&gid);
     b.born.remove(&gid);
     b.skins.remove(&gid);
+    b.pred.remove(&gid);
+    b.prev2_pos.remove(&gid);
 }
 
 /// `commandToServer` from a remote client.
 pub fn client_command(it: &Interp, tag: &str, args: &[Value]) {
+    if tag.eq_ignore_ascii_case("shootBall") {
+        predict::on_shot(it, args);
+    }
     let m = mp(it);
     let mut m = m.0.borrow_mut();
     let Some(c) = m.client.as_ref() else { return };
@@ -1154,7 +1230,16 @@ pub fn client_tick(it: &mut Interp) {
     let m = mp(it);
     let mut m = m.0.borrow_mut();
     let Some(c) = m.client.as_mut() else { return };
-    objs(it).0.borrow_mut().tick_frac = (now.saturating_sub(c.last_move_at) as f32 / ball::TICK_MS as f32).clamp(0.0, 1.0);
+    predict::frame(it);
+    // drawn `VIEW_DELAY_TICKS` behind the newest datagram, between samples that are already here (see `objs::ObjsInner::buffered`)
+    let ph = c.move_phase.map(|(ph, _, _)| ph).unwrap_or(c.last_move_at as f64);
+    let frac = ((now as f64 - ph) / ball::TICK_MS as f64 + 2.0 - crate::objs::VIEW_DELAY_TICKS as f64).clamp(0.0, 2.0) as f32;
+    {
+        let o = objs(it);
+        let mut o = o.0.borrow_mut();
+        o.tick_frac = frac;
+        o.buffered = true;
+    }
     let Some(aim) = control_aim(it, c) else { return };
     let changed = aim != c.aim_sent && !(aim.0.is_nan() || aim.1.is_nan());
     if (changed && now >= c.aim_sent_at + AIM_EVERY_MS) || now >= c.aim_sent_at + AIM_REFRESH_MS {
@@ -1278,6 +1363,7 @@ pub fn client_receive(it: &mut Interp, data: &[u8], reliable: bool) {
                 }
                 c.last_move_seq = seq;
                 c.last_move_at = it.sim_time;
+                c.move_phase = Some(advance_phase(c.move_phase, it.sim_time as f64, host_time, seq));
             }
             note_host_time(it, host_time as u64);
             for _ in 0..n {
@@ -1300,6 +1386,10 @@ pub fn client_receive(it: &mut Interp, data: &[u8], reliable: bool) {
             };
             it.schedule(1, Some(conn), "initialControlSet", Vec::new());
         }
+        S_OWNBALL => {
+            let Some(id) = r.u32() else { return };
+            predict::set_own(it, if id == 0 || id >= GHOST_BASE { None } else { Some(ghost_id(id)) });
+        }
         S_CAM => apply_cam(it, &mut r),
         S_CAM_FORCE => {
             let (Some(epoch), Some(yaw), Some(pitch)) = (r.u32(), r.f32(), r.f32()) else { return };
@@ -1321,6 +1411,28 @@ pub fn client_receive(it: &mut Interp, data: &[u8], reliable: bool) {
         _ => {}
     }
     let _ = reliable;
+}
+
+/// The host's physics ticks are 32 ms apart, but their datagrams arrive when the host's frame happened to end and when this
+/// client's frame happened to read them, so arrival times wander by a frame or two. Drawing each tick from its own arrival
+/// time makes the ball speed up and stall by that much (visible as jitter even when both run on one PC). This keeps a clock
+/// that advances by whole ticks and follows the arrivals only slowly. `phase` is the previous estimate, `arrival` the time the
+/// datagram was read; returns the new estimate. A datagram of the same tick (a second chunk) changes nothing; after a long gap
+/// (ball at rest, lost packets, a stall) the clock restarts at the arrival.
+pub fn advance_phase(phase: Option<(f64, u32, u32)>, arrival: f64, host_time: u32, seq: u32) -> (f64, u32, u32) {
+    let tick = ball::TICK_MS as f64;
+    let Some((ph, last_ht, last_seq)) = phase else { return (arrival, host_time, seq) };
+    if host_time == last_ht {
+        return (ph, last_ht, seq); // another chunk of the same tick
+    }
+    // the datagrams are numbered, one for each tick (a lost one leaves a gap), so the ticks since the last read are known
+    // exactly; the host stamps them with its frame time, which is not a multiple of the tick and tells nothing more
+    let k = seq.wrapping_sub(last_seq) as i32;
+    if k < 1 || k > 6 || (arrival - ph) > 400.0 {
+        return (arrival, host_time, seq);
+    }
+    let expected = ph + k as f64 * tick;
+    (expected + 0.08 * (arrival - expected), host_time, seq)
 }
 
 fn note_host_time(it: &Interp, host_time: u64) {
@@ -1390,15 +1502,31 @@ fn apply_move(it: &mut Interp, gid: ObjId, mv: &MoveRec, interpolate: bool) {
     if !it.objects.contains_key(&gid) {
         return;
     }
+    if predict::on_snapshot(it, gid, mv) {
+        return;
+    }
+    apply_move_raw(it, gid, mv, interpolate);
+}
+
+fn apply_move_raw(it: &mut Interp, gid: ObjId, mv: &MoveRec, interpolate: bool) {
     let o = objs(it);
     let mut b = o.0.borrow_mut();
+    // the sample before `prev`: the old `prev` when this datagram continues straight on from the old position (the next tick)
+    let old_cur = b.xf.get(&gid).map(|x| x.p);
+    let old_prev = b.prev_pos.get(&gid).copied();
     b.xf.insert(gid, mv.xf);
     match mv.prev {
         Some(p) if interpolate => {
+            let continues = old_cur.is_some_and(|c| (c - p).len() < 1e-3);
+            match (continues, old_prev) {
+                (true, Some(op)) => b.prev2_pos.insert(gid, op),
+                _ => b.prev2_pos.insert(gid, p),
+            };
             b.prev_pos.insert(gid, p);
         }
         _ => {
             b.prev_pos.remove(&gid);
+            b.prev2_pos.remove(&gid);
         }
     }
     match mv.spin {
@@ -1491,17 +1619,147 @@ fn apply_cam(it: &mut Interp, r: &mut Rd) {
 mod tests {
     use super::*;
 
+    /// A ball rolling at constant speed, drawn by a client whose frames beat against the host's: the host sends one datagram for
+    /// each 32 ms tick at the end of the frame that ran it, the client reads it in its first frame after. The drawn speed should
+    /// stay constant; `dev` is how far, relative, the per-frame step wanders.
+    fn simulate(smooth: bool, seed0: u32) -> f64 {
+        let mut seed = seed0;
+        let mut rnd = |lo: f64, hi: f64| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            lo + (hi - lo) * ((seed >> 8) as f64 / (1u32 << 24) as f64)
+        };
+        // host: frames of 14..20 ms; a tick runs when 32 ms are due, the datagram leaves at that frame's end
+        let mut sends: Vec<(f64, u32, f64, u32)> = Vec::new(); // (send time, host stamp, position at the tick = tick number, seq)
+        let (mut t, mut due, mut k) = (0.0, 32.0, 0u32);
+        while t < 4000.0 {
+            t += rnd(14.0, 20.0);
+            while t >= due {
+                k += 1;
+                due += 32.0;
+                sends.push((t, t as u32, k as f64, k));
+            }
+        }
+        // client: frames of 14..20 ms; datagrams arrive 0.3 ms after they were sent and are read at the next frame
+        let (mut ct, mut next) = (0.0, 0usize);
+        let (mut phase, mut last_at, mut p0, mut prev, mut cur) = (None, 0.0, 0.0, 0.0, 0.0);
+        let mut drawn: Vec<(f64, f64)> = Vec::new();
+        while ct < 4000.0 {
+            ct += rnd(14.0, 20.0);
+            while next < sends.len() && sends[next].0 + 0.3 <= ct {
+                let (_, ht, pos, sq) = sends[next];
+                p0 = prev;
+                prev = cur;
+                cur = pos;
+                last_at = ct;
+                phase = Some(advance_phase(phase, ct, ht, sq));
+                next += 1;
+            }
+            let pos = match (smooth, phase) {
+                (true, Some((ph, _, _))) => {
+                    let raw = (ct - ph) / 32.0 + 2.0 - crate::objs::VIEW_DELAY_TICKS as f64;
+                    let sfrac = raw.clamp(0.0, 2.0);
+                    if sfrac <= 1.0 { p0 + (prev - p0) * sfrac } else { prev + (cur - prev) * (sfrac - 1.0) }
+                }
+                _ => prev + (cur - prev) * ((ct - last_at) / 32.0).clamp(0.0, 1.0),
+            };
+            drawn.push((ct, pos));
+        }
+        let speeds: Vec<f64> = drawn.windows(2).skip(40).map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0) * 32.0).collect();
+        let mean = speeds.iter().sum::<f64>() / speeds.len() as f64;
+        (speeds.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / speeds.len() as f64).sqrt() / mean
+    }
+
+    /// A ball that sits, is shot (a tick of 1 unit each for 50 ticks) and stops dead: drawn through the same buffered path as
+    /// a client does. It must never move backwards or past where it ends up, and no frame may move it more than a frame's share.
+    #[test]
+    fn a_shot_ball_starts_and_stops_without_jumping_or_overshooting() {
+        for seed0 in 1..=6u32 {
+            let mut seed = seed0;
+            let mut rnd = |lo: f64, hi: f64| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                lo + (hi - lo) * ((seed >> 8) as f64 / (1u32 << 24) as f64)
+            };
+            let pos_at = |k: u32| (k.saturating_sub(30)).min(50) as f64; // rests until tick 30, rolls to 50, stops
+            let mut sends: Vec<(f64, u32, f64, f64, u32)> = Vec::new(); // (time, stamp, prev, cur, seq)
+            let (mut t, mut due, mut k, mut seq) = (0.0, 32.0, 0u32, 0u32);
+            while t < 4000.0 {
+                t += rnd(14.0, 20.0);
+                while t >= due {
+                    k += 1;
+                    due += 32.0;
+                    // a datagram goes out for a tick in which the ball moved or has just stopped (prev != cur)
+                    if (29..=81).contains(&k) {
+                        seq += 1;
+                        sends.push((t, t as u32, pos_at(k - 1), pos_at(k), seq));
+                    }
+                }
+            }
+            let (mut ct, mut next) = (0.0, 0usize);
+            let (mut phase, mut p0, mut prev, mut cur) = (None, 0.0, 0.0, 0.0);
+            let mut last = 0.0f64;
+            let mut max_step = 0.0f64;
+            while ct < 4000.0 {
+                ct += rnd(14.0, 20.0);
+                while next < sends.len() && sends[next].0 + 0.3 <= ct {
+                    let (_, ht, pv, cu, sq) = sends[next];
+                    // the client's own bookkeeping (apply_move): the older sample, when the datagram continues on from the old position
+                    let continues = (cur - pv).abs() < 1e-3;
+                    p0 = if continues { prev } else { pv };
+                    prev = pv;
+                    cur = cu;
+                    phase = Some(advance_phase(phase, ct, ht, sq));
+                    next += 1;
+                }
+                let pos = match phase {
+                    Some((ph, _, _)) => {
+                        let sf = ((ct - ph) / 32.0 + 2.0 - crate::objs::VIEW_DELAY_TICKS as f64).clamp(0.0, 2.0);
+                        if sf <= 1.0 { p0 + (prev - p0) * sf } else { prev + (cur - prev) * (sf - 1.0) }
+                    }
+                    None => 0.0,
+                };
+                assert!(pos >= last - 1e-9, "went backwards at {} ({} -> {})", ct, last, pos);
+                assert!(pos <= 50.0 + 1e-9, "overshot: {}", pos);
+                max_step = max_step.max(pos - last);
+                last = pos;
+            }
+            assert!((last - 50.0).abs() < 1e-9, "ended at {}", last);
+            // a frame is at most 20 ms (0.625 tick), and a burst of late datagrams can make one frame catch up a little
+            assert!(max_step < 1.6, "a frame moved the ball {} units (a tick is 1)", max_step);
+        }
+    }
+
+    #[test]
+    fn smoothed_tick_clock_draws_steadier_motion_than_arrival_time() {
+        let (mut old, mut new) = (0.0, 0.0);
+        for seed in 1..=8 {
+            old += simulate(false, seed);
+            new += simulate(true, seed);
+        }
+        eprintln!("relative speed wander: arrival time {:.3}, smoothed {:.3}", old / 8.0, new / 8.0);
+        assert!(new < old * 0.25, "arrival {} smoothed {}", old / 8.0, new / 8.0);
+    }
+
+    #[test]
+    fn tick_clock_ignores_chunks_and_restarts_after_gaps() {
+        let st = Some((1000.0, 500u32, 10u32));
+        assert_eq!(advance_phase(st, 1010.0, 500, 11), (1000.0, 500, 11)); // another chunk of the same tick
+        assert_eq!(advance_phase(st, 99999.0, 9000, 11).0, 99999.0); // a long gap (ball at rest)
+        let (p, _, _) = advance_phase(st, 1064.0, 560, 12); // a lost datagram: two ticks
+        assert!((p - 1064.0).abs() < 1e-9);
+    }
+
     #[test]
     fn move_and_props_round_trip() {
         let mv = MoveRec {
             xf: Xform::from_axis_angle(v3(1.0, 2.0, 3.0), v3(0.0, 0.0, 1.0), 33.0),
             prev: Some(v3(0.5, 0.25, -1.0)),
             spin: Some(SpinRec { prev: IDENT3, cur: rodrigues(v3(0.1, 0.2, 0.3)), omega: v3(1.0, 0.0, 0.5) }),
+            ball: Some(BallRec { vel: v3(1.0, -2.0, 3.0), flags: 0b1010_0101, impulse: 250, k: 70_000 }),
         };
         let mut w = Wr(Vec::new());
         put_move(&mut w, &mv);
         assert_eq!(get_move(&mut Rd::new(&w.0)), Some(mv.clone()));
-        let none = MoveRec { xf: Xform::IDENTITY, prev: None, spin: None };
+        let none = MoveRec { xf: Xform::IDENTITY, prev: None, spin: None, ball: None };
         let mut w = Wr(Vec::new());
         put_move(&mut w, &none);
         assert_eq!(get_move(&mut Rd::new(&w.0)), Some(none));

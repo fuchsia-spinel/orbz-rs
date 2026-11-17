@@ -241,7 +241,18 @@ pub fn install(it: &mut Interp, screen: Pt, follow_prefs: bool) {
         set_text(it, this, &t);
         Value::empty()
     });
-    for m in ["forceReflow", "scrollToTag", "scrollToTop", "setCursorPosition"] {
+    // lays the text out now, so a script that sizes a window to it right after setText sees the final height
+    it.register_method("GuiMLTextCtrl", "forceReflow", |it, this, _| {
+        let g = gui(it);
+        let ext = extent(it, this);
+        let h = crate::widgets::reflow_ml(it, &g, this, ext.0);
+        if h > 0 && h != ext.1 {
+            set_pair(it, this, "extent", (ext.0, h));
+            g.0.borrow_mut().repaint = true;
+        }
+        Value::empty()
+    });
+    for m in ["scrollToTag", "scrollToTop", "setCursorPosition"] {
         it.register_method("GuiMLTextCtrl", m, |_, _, _| Value::empty());
     }
     for m in ["scrollToTop", "scrollToBottom"] {

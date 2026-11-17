@@ -61,6 +61,12 @@ pub struct BallState {
     pub water_event: Option<bool>,
     /// physics ticks in a row the ball has been in flight (not stopped, not frozen, faster than [`FLIGHT_SPEED`])
     pub flight_ticks: u32,
+    /// counts every `setVelocity` (a shot, an accelerator, a bounce pad): a client that predicts its own shot tells the host's
+    /// answer apart from the ticks before it by this
+    pub impulse: u8,
+    /// physics ticks the ball has spent moving since the last `setVelocity`. It stops counting when the ball stops, so a ball at
+    /// rest has a steady state to compare (and to send): see `net::predict`
+    pub k: u32,
 }
 
 impl Default for BallState {
@@ -86,6 +92,8 @@ impl Default for BallState {
             terrain_contact: false,
             water_event: None,
             flight_ticks: 0,
+            impulse: 0,
+            k: 0,
         }
     }
 }
@@ -146,6 +154,8 @@ pub fn install(it: &mut Interp) {
             b.stopped = false;
             b.stuck = false;
             b.ground_checked = None;
+            b.impulse = b.impulse.wrapping_add(1);
+            b.k = 0;
         });
         Value::default()
     });
@@ -451,6 +461,9 @@ pub fn advance(w: &World, p: &Params, st: &mut BallState, pos: &mut V3, ev: &mut
     st.tick += 1;
     if st.frozen {
         return;
+    }
+    if !st.stopped {
+        st.k = st.k.saturating_add(1);
     }
     let heavy = if st.heavy { 2.0 } else { 1.0 };
     // ---- water (0x4c3e20)
@@ -792,7 +805,7 @@ fn roll_rate(vel: V3, stopped: bool) -> V3 {
 
 /// Advance the ball's visible orientation by one tick. This is cosmetic: the exe keeps only the
 /// ball's heading, so the physics never looks at it.
-fn roll(it: &Interp, id: ObjId, b: &BallState) {
+pub(crate) fn roll(it: &Interp, id: ObjId, b: &BallState) {
     let omega = if std::env::var("ORBZ_NO_ROLL").is_ok() { V3::ZERO } else { roll_rate(b.vel, b.stopped) };
     let o = objs(it);
     let mut o = o.0.borrow_mut();
@@ -813,6 +826,27 @@ fn stop_spin(it: &Interp, id: ObjId) {
         sp.prev = sp.cur;
         sp.omega = V3::ZERO;
     }
+}
+
+/// Runs `ticks` physics ticks of a ball that is not one of the interpreter's own (a client's copy of its ball, to predict it), on
+/// the scene and targets as they are now; `each` sees the state and position after every tick. No script is called: only the
+/// motion. False when the ball has no datablock.
+pub fn simulate(it: &Interp, ball: ObjId, st: &mut BallState, pos: &mut V3, ticks: usize, mut each: impl FnMut(&BallState, V3)) -> bool {
+    let Some(db) = it.find_object(&it.get_field(ball, "dataBlock")) else { return false };
+    let par = Params::read(it, db);
+    let touch = touchables(it);
+    let scn = scene::scene(it);
+    let sc = scn.0.borrow();
+    let solids: Vec<_> = solid_targets(it, &touch).into_iter().filter(|(i, _, _)| sc.statics.get(i).map(|c| c.tris.is_empty()).unwrap_or(true)).collect();
+    let mut w = World::new(it, &sc);
+    w.solids = solids;
+    let mut ev = Vec::new();
+    for _ in 0..ticks {
+        ev.clear();
+        advance(&w, &par, st, pos, &mut ev);
+        each(st, *pos);
+    }
+    true
 }
 
 pub fn step(it: &mut Interp) {

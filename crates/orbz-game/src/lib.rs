@@ -48,6 +48,8 @@ pub fn tick(it: &mut Interp) {
     while last + ball::TICK_MS <= now && n < 8 {
         if !remote {
             ball::step(it);
+        } else {
+            net::predict_step(it);
         }
         particles::step(it);
         last += ball::TICK_MS;
@@ -59,6 +61,7 @@ pub fn tick(it: &mut Interp) {
     clock.0.set(last);
     if remote {
         // the host's physics ticks arrive as messages; they set how far between them a frame falls
+        objs::objs(it).0.borrow_mut().own_frac = now.saturating_sub(last) as f32 / ball::TICK_MS as f32;
         net::client_tick(it);
     } else {
         objs::objs(it).0.borrow_mut().tick_frac = now.saturating_sub(last) as f32 / ball::TICK_MS as f32;

@@ -57,8 +57,8 @@ class Site(unittest.TestCase):
         for ch, rows in scores.items():
             for j, (pid, sc) in enumerate(rows):
                 db.x("INSERT INTO solo_scores VALUES (?,?,?,?)", (pid, ch, sc, T0 + 10 + j))
-        db.x("INSERT INTO courses VALUES (?,?,?,1,?)", (H1, "Boot Camp", 0, T0))
-        db.x("INSERT INTO courses VALUES (?,?,?,0,?)", (H2, "Unverified", 5, T0))
+        db.x("INSERT INTO courses (hash, name, sort, approved, first_seen) VALUES (?,?,?,1,?)", (H1, "Boot Camp", 0, T0))
+        db.x("INSERT INTO courses (hash, name, sort, approved, first_seen) VALUES (?,?,?,0,?)", (H2, "Unverified", 5, T0))
         db.x("INSERT INTO course_scores VALUES (?,?,?,?)", (self.pids[0], H1, 4000, T0 + 5))
         db.x("INSERT INTO course_scores VALUES (?,?,?,?)", (self.pids[1], H1, 4200, T0 + 6))
         db.x("INSERT INTO course_scores VALUES (?,?,?,?)", (self.pids[1], H2, 99, T0 + 6))
@@ -464,13 +464,14 @@ $Challenge::bronzeMedal[%i] = 1;
                 self.assertEqual(webassets.load_catalog(d), {"challenges": [], "courses": {}}, text)
             with open(os.path.join(d, "catalog.json"), "w") as f:
                 json.dump({"challenges": [{"course": "x", "gold": True, "tip": 5}, 7],
-                           "courses": {"1": {"name": "N" * 200, "image": "../../etc/passwd"}, "zz": {"name": "bad"}, "2": {"name": "ok", "image": "a.png"}}}, f)
+                           "courses": {"1": {"name": "N" * 200, "image": "../../etc/passwd"}, "zz": {"name": "bad"}, "2": {"name": "ok\\'s", "image": "a.png"}}}, f)
             cat = webassets.load_catalog(d)
             self.assertEqual(cat["challenges"], [{"course": 0, "bronze": 0, "silver": 0, "gold": 0, "minutes": 0, "rounds": 0, "bots": 0, "tip": ""}])
             self.assertEqual(len(cat["courses"]["1"]["name"]), 48)
             self.assertEqual(cat["courses"]["1"]["image"], "")
             self.assertNotIn("zz", cat["courses"])
             self.assertEqual(cat["courses"]["2"]["image"], "a.png")
+            self.assertEqual(cat["courses"]["2"]["name"], "ok's")                 # an older catalogue kept the script's quoting
             self.assertEqual(webassets.asset_names(cat) - set(webassets.FIXED), {"a.png"})
         finally:
             shutil.rmtree(d, ignore_errors=True)

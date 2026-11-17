@@ -462,7 +462,7 @@ pub fn collect(it: &Interp, cam: &Camera) -> Vec<Quad> {
         return Vec::new();
     }
     let soft = st.soft.get_or_insert_with(soft_disc).clone();
-    let frac = objs(it).0.borrow().tick_frac * TICK_MS as f32;
+    let frac = objs(it).0.borrow().tick_frac.clamp(0.0, 1.0) * TICK_MS as f32;
     let (right, up, eye) = (cam.xf.col(0), cam.xf.col(2), cam.xf.p);
     let mut out = Vec::new();
     for e in st.live.values() {

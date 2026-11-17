@@ -556,6 +556,12 @@ impl Interp {
         self.funcs.entry((String::new(), lc(name))).or_default().base = Some(Callable::Native(nf));
     }
 
+    /// Register a native function in a namespace, called as `Ns::name(...)` with no object (`BanList::export(...)`).
+    pub fn register_ns_fn(&mut self, ns: &str, name: &str, f: impl Fn(&mut Interp, &[Value]) -> Value + 'static) {
+        let nf: NativeFn = Rc::new(move |it, _this, args| f(it, args));
+        self.funcs.entry((lc(ns), lc(name))).or_default().base = Some(Callable::Native(nf));
+    }
+
     /// Register a native method; `args[0]` is NOT the object, the object is
     /// passed separately.
     pub fn register_method(&mut self, class: &str, name: &str, f: impl Fn(&mut Interp, ObjId, &[Value]) -> Value + 'static) {

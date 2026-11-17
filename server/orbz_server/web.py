@@ -49,6 +49,12 @@ _IMG = re.compile(r"^/static/img/([a-z0-9][a-z0-9_.-]{0,60}\.(?:png|jpg))\Z")
 MAX_ID = 2 ** 31 - 1
 
 
+def clock_text(ms):
+    """A time in milliseconds as m:ss.t (1:05.3)."""
+    ms = max(0, int(ms))
+    return "%d:%02d.%d" % (ms // 60000, ms // 1000 % 60, ms // 100 % 10)
+
+
 class Bad(Exception):
     def __init__(self, status):
         self.status = status
@@ -590,6 +596,10 @@ class Web:
         first = (page - 1) * size + 1
         trs = "".join('<tr><td class="rank">%d</td><td>%s</td><td class="num">%s</td><td>%s</td></tr>'
                       % (first + i, self.plink(r["id"], r["name"]), n(r["score"]), e(when(r["ts"]))) for i, r in enumerate(rows))
+        fast = self.db.q("SELECT s.ms, s.ts, p.id, p.name FROM course_times s JOIN players p ON p.id = s.player_id "
+                         "WHERE s.hash = ? AND p.disabled = 0 ORDER BY s.ms ASC, s.ts ASC, p.id ASC LIMIT ?", (h, size))
+        ftrs = "".join('<tr><td class="rank">%d</td><td>%s</td><td class="num">%s</td><td>%s</td></tr>'
+                       % (1 + i, self.plink(r["id"], r["name"]), clock_text(r["ms"]), e(when(r["ts"]))) for i, r in enumerate(fast))
         pic = self.course_of(c["sort"])["image"]
         art = ('<div class="pic">%s</div>' % self.img(pic, "", c["name"])) if pic else ""
         users = [ch for ch in range(self.challenge_count()) if self.challenge(ch)["course"] == c["sort"]]
@@ -597,13 +607,16 @@ class Web:
         if users:
             also = '<p class="small">Solo challenges on this course: %s</p>' % ", ".join(
                 '<a href="/solo/%d">#%d</a>' % (u + 1, u + 1) for u in users)
-        body = ('<div class="panel"><div class="hero">%s<div><h1>%s</h1><p class="dim">Course leaderboard: the best one-round score of every player.</p>%s'
+        body = ('<div class="panel"><div class="hero">%s<div><h1>%s</h1><p class="dim">Course leaderboard: the best one-round score of every player, and the fastest time. Points are worth more the sooner they are scored.</p>%s'
                 '<p class="small"><a href="/courses">All courses</a></p></div></div></div>'
                 '<div class="panel"><h2>Leaderboard</h2>%s%s</div>'
+                '<div class="panel"><h2>Fastest times</h2>%s</div>'
                 % (art, e(c["name"] or "Course"), also,
                    ('<div class="scroll"><table><thead><tr><th>Place</th><th>Player</th><th class="num">Score</th><th>Date</th></tr></thead>'
                     '<tbody>%s</tbody></table></div>' % trs) if rows else "<p>No scores yet.</p>",
-                   self.pager("/course/" + h, page, pages)))
+                   self.pager("/course/" + h, page, pages),
+                   ('<div class="scroll"><table><thead><tr><th>Place</th><th>Player</th><th class="num">Time</th><th>Date</th></tr></thead>'
+                    '<tbody>%s</tbody></table></div>' % ftrs) if fast else "<p>No times yet.</p>"))
         return 200, self.layout(c["name"] or "Course", body, "/courses")
 
     def player(self, pid):
@@ -628,6 +641,7 @@ class Web:
             "(o.ts < s.ts OR (o.ts = s.ts AND o.player_id < s.player_id))))) AS pos "
             "FROM course_scores s JOIN courses c ON c.hash = s.hash AND c.approved = 1 WHERE s.player_id = ? "
             "ORDER BY c.sort, c.name LIMIT 1000", (pid,))
+        ctimes = {r["hash"]: r["ms"] for r in self.db.q("SELECT hash, ms FROM course_times WHERE player_id = ? LIMIT 1000", (pid,))}
         medals = {"gold": 0, "silver": 0, "bronze": 0}
         srows = []
         for r in solo:
@@ -639,8 +653,9 @@ class Web:
                          '<td class="num">%s</td><td>%s</td></tr>'
                          % (r["challenge"] + 1, r["challenge"] + 1, e(self.course_name(r["challenge"])) or "&nbsp;", n(r["score"]),
                             self.medal_cell(kind), n(r["pos"]), e(when(r["ts"]))))
-        crows = ['<tr><td><a href="/course/%s">%s</a></td><td class="num">%s</td><td class="num">%s</td><td>%s</td></tr>'
-                 % (e(r["hash"]), e(r["name"] or "Course"), n(r["score"]), n(r["pos"]), e(when(r["ts"]))) for r in cour]
+        crows = ['<tr><td><a href="/course/%s">%s</a></td><td class="num">%s</td><td class="num">%s</td><td class="num">%s</td><td>%s</td></tr>'
+                 % (e(r["hash"]), e(r["name"] or "Course"), n(r["score"]), n(r["pos"]),
+                    clock_text(ctimes[r["hash"]]) if r["hash"] in ctimes else "&nbsp;", e(when(r["ts"]))) for r in cour]
         rank_txt = ("#%s <span class=\"dim small\">of %s ranked</span>" % (n(rank), n(total))) if rank > 0 else \
             '<span class="dim">not ranked</span>'
         medal_txt = ""
@@ -657,7 +672,7 @@ class Web:
                     '<th class="num">Place</th><th>Date</th></tr></thead><tbody>%s</tbody></table></div>' % "".join(srows))
                    if srows else "<p>No Solo scores yet.</p>",
                    ('<div class="scroll"><table><thead><tr><th>Course</th><th class="num">Best score</th><th class="num">Place</th>'
-                    '<th>Date</th></tr></thead><tbody>%s</tbody></table></div>' % "".join(crows)) if crows else "<p>No course scores yet.</p>"))
+                    '<th class="num">Best time</th><th>Date</th></tr></thead><tbody>%s</tbody></table></div>' % "".join(crows)) if crows else "<p>No course scores yet.</p>"))
         return 200, self.layout(p["name"], body, "")
 
     def search(self, name=None):

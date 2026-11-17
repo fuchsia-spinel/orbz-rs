@@ -297,8 +297,10 @@ class MasterService:
                 if addr is None:
                     return "0^4"                      # not bound (yet): the host retries after sending its bind
                 # the router gave the socket a new mapping: forget the old entry of this host
+                # ... and the entry an earlier plain heartbeat (before the mapping was known) made for the same game
+                plain = (self._canon(ctx.ip), port)
                 for a, e in list(self.reg.entries.items()):
-                    if e.owner == pid and e.nonce == nonce and a != addr:
+                    if e.owner == pid and a != addr and (e.nonce == nonce or (a == plain and e.nonce is None)):
                         del self.reg.entries[a]
             else:
                 addr = (self._canon(ctx.ip), port)
@@ -329,6 +331,10 @@ class MasterService:
             if e is None:
                 return "0^1"
             del self.reg.entries[e.addr]
+            if e.nonce is not None:
+                plain = self.reg.entries.get((self._canon(ctx.ip), self._int(f[0] if f else "", 0, 1, 65535)))
+                if plain is not None and plain.owner == ctx.session.player_id and plain.nonce is None:
+                    del self.reg.entries[plain.addr]
             return "1"
 
     def v_listed(self, f, ctx):

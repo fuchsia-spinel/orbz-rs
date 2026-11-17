@@ -187,5 +187,6 @@ def load_catalog(web_dir):
     for k, v in (raw.get("courses") or {}).items():
         if isinstance(k, str) and re.fullmatch(r"-?\d{1,6}", k) and isinstance(v, dict):
             img = v.get("image") if isinstance(v.get("image"), str) else ""
-            courses[k] = {"name": str(v.get("name", ""))[:48], "image": img if _SAFE.match(img) else ""}
+            # a catalogue made by an older version kept the script's quoting (Winter\'s Crown)
+            courses[k] = {"name": CH.unescape(str(v.get("name", "")))[:48], "image": img if _SAFE.match(img) else ""}
     return {"challenges": chal, "courses": courses}

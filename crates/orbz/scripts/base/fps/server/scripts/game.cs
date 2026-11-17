@@ -140,6 +140,7 @@ function startMatch(%fileName, %nbrRounds, %courseImage, %timeLimit, %pointLimit
     $Game::timeLimit = %timeLimit;
     $Game::pointLimit = %pointLimit;
     $Game::startTime = 0;
+    $Game::botsInMatch = 0;
     %ballColorIndex = 0;
     %ballModelIndex = 0;
     for (%i = 0; %i < ClientGroup.getCount(); %i++)
@@ -147,6 +148,10 @@ function startMatch(%fileName, %nbrRounds, %courseImage, %timeLimit, %pointLimit
         %client = ClientGroup.getObject(%i);
         %client.totalTargetsHit = 0;
         %client.score = 0;
+        if (%client.isAIControlled())
+        {
+            $Game::botsInMatch = 1;
+        }
         messageAll('MsgClientScore', "", %client, %client.score);
         if (%client.orbIndex $= "")
         {
@@ -341,6 +346,11 @@ function handleCountdown(%start)
             if (!%client.isAIControlled())
             {
                 %client.aimFrom(%client.Camera.getTransform());
+            }
+            else
+            {
+                // a bot has no camera: it aims from its ball, and this is what starts its shooting
+                %client.aimFrom(%client.Ball.getAimFromPosition());
             }
         }
         if (!$Game::tutorialMode)
@@ -847,6 +857,11 @@ function sendMatchResults()
         }
     }
     %duration = mFloor($Sim::Time - $Game::startTime);
+    // a bot in the match (now, or at any time since it began) means no ranking: there is no fair way to rate people against it
+    if ($Game::botsInMatch)
+    {
+        return;
+    }
     if (%players > 1 && %registeredPlayers > 1)
     {
         rankServer.postMatch(getFileCRC($Game::missionFileName), $platform, %duration, $Game::totalRounds, %players, %scores, "postMatchResponse();");
@@ -1233,6 +1248,15 @@ function GameConnection::targetHit(%this, %object)
     if (%this.targetsHit > 1)
     {
         %multiHitBonus = 150;
+    }
+    if (isFunction("isCourseRound") && isCourseRound())
+    {
+        // Courses only (ext/courses.cs): every award shrinks as the round goes on
+        %f = courseScoreFactor();
+        %targetPoints = mFloor(%targetPoints * %f);
+        %conTargBonus = mFloor(%conTargBonus * %f);
+        %distBonus = mFloor(%distBonus * %f);
+        %multiHitBonus = mFloor(%multiHitBonus * %f);
     }
     %totalPoints = %targetPoints + %conTargBonus + %distBonus + %multiHitBonus;
     %this.score += %totalPoints;

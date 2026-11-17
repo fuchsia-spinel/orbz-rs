@@ -403,3 +403,250 @@ fn course_paths_that_would_escape_the_game_folders_are_not_read() {
         assert!(!crate::net::plausible_path(bad), "{:?}", bad);
     }
 }
+
+
+// ------------------------------------------------------------------------------------------------ prediction
+
+mod predict_tests {
+    use super::*;
+    use crate::net::predict::predictor;
+    use std::collections::VecDeque;
+
+    /// A link with a delay each way, the host's 32 ms physics and the client's own 32 ms ticks (a few ms out of step).
+    struct Lag {
+        lat: u64,
+        to_c: VecDeque<(u64, Vec<u8>, bool)>,
+        to_h: VecDeque<(u64, Vec<u8>, bool)>,
+        hl: u64,
+        cl: u64,
+        /// every n-th datagram to the client is lost (0: none)
+        lose_every: u32,
+        n: u32,
+    }
+
+    impl Lag {
+        fn new(p: &Pair, lat: u64, phase: u64) -> Lag {
+            Lag { lat, to_c: VecDeque::new(), to_h: VecDeque::new(), hl: p.t, cl: p.t + phase, lose_every: 0, n: 0 }
+        }
+
+        fn step(&mut self, p: &mut Pair) {
+            p.t += 8;
+            p.host.advance_time(p.t);
+            p.client.advance_time(p.t);
+            while self.hl + 32 <= p.t {
+                crate::ball::step(&mut p.host);
+                self.hl += 32;
+            }
+            while self.cl + 32 <= p.t {
+                predict_step(&mut p.client);
+                self.cl += 32;
+            }
+            objs(&p.client).0.borrow_mut().own_frac = (p.t - self.cl) as f32 / 32.0;
+            host_tick(&mut p.host);
+            client_tick(&mut p.client);
+            for o in std::mem::take(&mut mp(&p.host).0.borrow_mut().out) {
+                self.n += 1;
+                if !o.reliable && self.lose_every > 0 && self.n % self.lose_every == 0 {
+                    continue;
+                }
+                // a little jitter: some arrive a tick late
+                let extra = if self.n % 7 == 0 { 24 } else { 0 };
+                self.to_c.push_back((p.t + self.lat + extra, o.data, o.reliable));
+            }
+            for o in std::mem::take(&mut mp(&p.client).0.borrow_mut().out) {
+                self.to_h.push_back((p.t + self.lat, o.data, o.reliable));
+            }
+            while self.to_c.front().map_or(false, |f| f.0 <= p.t) {
+                let (_, d, r) = self.to_c.pop_front().unwrap();
+                client_receive(&mut p.client, &d, r);
+            }
+            while self.to_h.front().map_or(false, |f| f.0 <= p.t) {
+                let (_, d, r) = self.to_h.pop_front().unwrap();
+                host_receive(&mut p.host, p.peer, &d, r);
+            }
+        }
+
+        fn run(&mut self, p: &mut Pair, ms: u64) {
+            for _ in 0..ms / 8 {
+                self.step(p);
+            }
+        }
+    }
+
+    const SHOOT: &str = r#"
+    function serverCmdshootBall(%c, %power) {
+        %c.Ball.setTransform(%c.Camera.getTransform());
+        %d = MatrixMulVector(%c.Camera.getEyeTransform(), "0 1 0");
+        %c.Ball.setVelocity(getWord(%d, 0) * %power SPC getWord(%d, 1) * %power SPC getWord(%d, 2) * %power);
+    }
+    "#;
+
+    /// A joined client whose player owns `$ball`, resting on a floor, with its camera 30 m up aiming along (yaw, pitch).
+    fn setup(shoot: &str) -> (Pair, ObjId, ObjId) {
+        let mut p = Pair::new();
+        p.host.eval_str(shoot);
+        p.host.eval_str("BallBase.friction = 0.35; BallBase.elasticity = 0.55;");
+        let floor = |x: f32| {
+            let (a, b, c, d) = (v3(-x, -x, 0.0), v3(x, -x, 0.0), v3(x, x, 0.0), v3(-x, x, 0.0));
+            vec![([a, b, c], v3(0.0, 0.0, 1.0)), ([a, c, d], v3(0.0, 0.0, 1.0))]
+        };
+        for it in [&p.host, &p.client] {
+            let sc = crate::scene::scene(it);
+            sc.0.borrow_mut().statics.insert(ObjId::from(9999u32), crate::scene::StaticCollider { tris: floor(4000.0), center: V3::ZERO, radius: 6000.0, target: false });
+        }
+        let conn = p.join();
+        p.host.set_global("conn", conn as f64);
+        p.host.eval_str("$ball.setTransform(\"10 20 0.5 1 0 0 0\"); $cam = new BallCamera() { }; $conn.Ball = $ball; $conn.Camera = $cam; $conn.setControlObject($cam); $cam.setTransform(\"0 0 30 1 0 0 0\");");
+        p.run(400);
+        let ball_h = host_id(&p, "ball");
+        (p, ball_h, ghost_id(ball_h))
+    }
+
+    fn aim(p: &Pair, yaw: f32, pitch: f32) {
+        let view = client_view(&p.client).expect("a view");
+        let o = objs(&p.client);
+        let mut o = o.0.borrow_mut();
+        let c = o.cams.get_mut(&view).unwrap();
+        c.yaw = yaw;
+        c.pitch = pitch;
+    }
+
+    fn shown(p: &Pair, g: ObjId) -> V3 {
+        render_xform(&p.client, g).p
+    }
+
+    fn pred_entries(p: &Pair) -> usize {
+        objs(&p.client).0.borrow().pred.len()
+    }
+
+    #[test]
+    fn the_players_ball_leaves_at_once_and_matches_the_host_tick_for_tick() {
+        let (mut p, ball_h, ball) = setup(SHOOT);
+        let mut lag = Lag::new(&p, 60, 11);
+        lag.run(&mut p, 200);
+        aim(&p, 0.3, 0.3);
+        lag.run(&mut p, 120);
+        let rest = get_xform(&p.host, ball_h).p;
+        assert!((shown(&p, ball) - rest).len() < 0.01, "at rest before the shot");
+        p.client.eval_str("commandToServer('shootBall', 35);");
+        lag.run(&mut p, 16);
+        // the ball is already away on the client, and the host has not even heard of the shot
+        assert!((shown(&p, ball) - rest).len() > 5.0, "the client's ball leaves at once: {:?}", shown(&p, ball));
+        assert!((get_xform(&p.host, ball_h).p - rest).len() < 0.01, "the host has not heard yet");
+        let mut last = shown(&p, ball);
+        let mut worst: f32 = 0.0;
+        let mut flew = 0.0f32;
+        for _ in 0..(60000 / 8) {
+            lag.step(&mut p);
+            let now = shown(&p, ball);
+            worst = worst.max((now - last).len());
+            flew = flew.max(now.z);
+            last = now;
+        }
+        let pr = predictor(&p.client).unwrap();
+        let i = pr.0.borrow();
+        assert_eq!(i.shots, 1);
+        assert!(i.checks > 20, "the host's snapshots were compared with the prediction: {}", i.checks);
+        assert_eq!(i.rollbacks, 0, "an undisturbed shot is predicted exactly");
+        assert!(i.settled >= 1);
+        drop(i);
+        assert!(worst < 1.0, "the ball moves smoothly, never more than {worst} m in one 8 ms frame");
+        assert!(flew > 20.0, "it really flew: {flew}");
+        // and it ends where the host's ball does, with nothing left of the prediction
+        let host_end = get_xform(&p.host, ball_h).p;
+        assert!((shown(&p, ball) - host_end).len() < 0.02, "{:?} vs {:?}", shown(&p, ball), host_end);
+        assert_eq!(pred_entries(&p), 0);
+        assert!((host_end - rest).len() > 10.0, "the ball travelled");
+    }
+
+    #[test]
+    fn a_slow_lossy_link_still_gives_a_smooth_ball_that_ends_where_the_host_is() {
+        let (mut p, ball_h, ball) = setup(SHOOT);
+        let mut lag = Lag::new(&p, 130, 17);
+        lag.lose_every = 5;
+        lag.run(&mut p, 1500);
+        aim(&p, 1.0, 0.35);
+        lag.run(&mut p, 300);
+        p.client.eval_str("commandToServer('shootBall', 45);");
+        let mut last = shown(&p, ball);
+        let mut worst: f32 = 0.0;
+        for _ in 0..(60000 / 8) {
+            lag.step(&mut p);
+            let now = shown(&p, ball);
+            worst = worst.max((now - last).len());
+            last = now;
+        }
+        let pr = predictor(&p.client).unwrap();
+        let (rb, checks) = (pr.0.borrow().rollbacks, pr.0.borrow().checks);
+        assert!(checks > 20, "{checks}");
+        assert!(rb <= 2, "lost datagrams do not make the prediction wrong: {rb} rollbacks");
+        assert!(worst < 0.8, "{worst} m in one frame");
+        let host_end = get_xform(&p.host, ball_h).p;
+        assert!((shown(&p, ball) - host_end).len() < 0.02, "{:?} vs {:?}", shown(&p, ball), host_end);
+        assert_eq!(pred_entries(&p), 0);
+    }
+
+    #[test]
+    fn a_disagreement_is_rolled_back_without_a_jump_and_ends_where_the_host_is() {
+        let (mut p, ball_h, ball) = setup(SHOOT);
+        let mut lag = Lag::new(&p, 60, 5);
+        lag.run(&mut p, 200);
+        aim(&p, -0.8, 0.5);
+        lag.run(&mut p, 120);
+        p.client.eval_str("commandToServer('shootBall', 60);");
+        let mut last = shown(&p, ball);
+        let mut worst: f32 = 0.0;
+        let mut kicked = false;
+        for _ in 0..(60000 / 8) {
+            lag.step(&mut p);
+            // an accelerator, on the host only: the client cannot have predicted it
+            if !kicked && crate::ball::with_state(&p.host, ball_h, |s| s.k) >= 12 {
+                p.host.eval_str("$ball.setVelocity(\"0 0 45\");");
+                kicked = true;
+            }
+            let now = shown(&p, ball);
+            worst = worst.max((now - last).len());
+            last = now;
+        }
+        assert!(kicked);
+        let pr = predictor(&p.client).unwrap();
+        assert!(pr.0.borrow().rollbacks >= 1, "the client had to roll back");
+        assert!(worst < 1.6, "the correction is spread out, never a jump: {worst} m in one frame");
+        let host_end = get_xform(&p.host, ball_h).p;
+        assert!((shown(&p, ball) - host_end).len() < 0.02, "{:?} vs {:?}", shown(&p, ball), host_end);
+        assert_eq!(pred_entries(&p), 0);
+    }
+
+    #[test]
+    fn a_shot_the_host_refuses_is_dropped_and_the_ball_stays_put() {
+        let (mut p, ball_h, ball) = setup("function serverCmdshootBall(%c, %power) { }");
+        let mut lag = Lag::new(&p, 60, 3);
+        lag.run(&mut p, 200);
+        aim(&p, 0.0, 0.4);
+        lag.run(&mut p, 120);
+        let rest = get_xform(&p.host, ball_h).p;
+        p.client.eval_str("commandToServer('shootBall', 70);");
+        lag.run(&mut p, 24);
+        assert!((shown(&p, ball) - rest).len() > 3.0, "predicted for now");
+        lag.run(&mut p, 3000);
+        assert!((shown(&p, ball) - rest).len() < 0.02, "back where the host has it: {:?}", shown(&p, ball));
+        assert_eq!(pred_entries(&p), 0);
+    }
+
+    #[test]
+    fn prediction_can_be_turned_off() {
+        let (mut p, ball_h, ball) = setup(SHOOT);
+        p.client.eval_str("$Pref::Client::Predict = 0;");
+        let mut lag = Lag::new(&p, 60, 0);
+        lag.run(&mut p, 200);
+        aim(&p, 0.3, 0.3);
+        lag.run(&mut p, 120);
+        let rest = get_xform(&p.host, ball_h).p;
+        p.client.eval_str("commandToServer('shootBall', 35);");
+        lag.run(&mut p, 16);
+        assert!((shown(&p, ball) - rest).len() < 0.5, "nothing moves before the host answers");
+        assert_eq!(predictor(&p.client).unwrap().0.borrow().shots, 0);
+        lag.run(&mut p, 60000);
+        assert!((shown(&p, ball) - get_xform(&p.host, ball_h).p).len() < 0.02);
+    }
+}

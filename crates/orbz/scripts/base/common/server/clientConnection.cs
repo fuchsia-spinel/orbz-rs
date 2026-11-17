@@ -179,6 +179,8 @@ function updateServerPlayerList()
         %playerString = %playerString @ %rawName @ "\t" @ %rank;
     }
     $Server::MissionName = %playerString;
+    // the master lists the player count: tell it now rather than at the next two-minute beat
+    schedule(800, 0, refreshMasterServerList);
 }
 
 $updatePlayerRanksAgain = 0;

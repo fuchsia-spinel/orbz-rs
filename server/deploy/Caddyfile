@@ -9,6 +9,16 @@
 
 {$DOMAIN} {
 	encode zstd gzip
+
+	# The admin page (/admin) is protected by a password only. If you always manage the server from the same address (or a few),
+	# remove the "# " from these five lines and put your address(es) in: everybody else gets a 404 for /admin and cannot even
+	# try passwords. (Written from the Caddy docs; not run here, so test it once: reload Caddy and open /admin from elsewhere.)
+	# @admin_outsiders {
+	# 	path /admin /admin/*
+	# 	not remote_ip 203.0.113.7 2001:db8:1234::/48
+	# }
+	# respond @admin_outsiders 404
+
 	reverse_proxy https://127.0.0.1:8443 {
 		transport http {
 			tls_trust_pool file /orbz-tls/ca.pem

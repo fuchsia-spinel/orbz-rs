@@ -1,21 +1,20 @@
 """The administration page: /admin on the same HTTPS port as everything else (no JavaScript, like the public site).
 
 First visit
-    While no administrator exists, /admin shows a setup form: user name, password, e-mail address. Submitting it e-mails a
-    one-time code to that address and the account is only created once the code has been typed back, so an address that does
-    not work (or is not yours) can never become the admin's. By default the form also asks for a setup code that the server
-    prints in its log at start-up (`admin_setup_code_required`, on unless you turn it off): without it, whoever happened to
-    reach a freshly deployed server first could claim it. `python -m orbz_server admin-web setup-code` prints it again.
+    While no administrator exists, /admin shows a setup form: user name, e-mail address, password. Submitting it creates the
+    account and signs you in. By default the form also asks for a setup code that the server prints in its log at start-up
+    (`admin_setup_code_required`, on unless you turn it off): without it, whoever happened to reach a freshly deployed server
+    first could claim it. `python -m orbz_server admin-web setup-code` prints it again. The e-mail address is only used for
+    a notice when the password is changed (and only if the server has mail settings); nothing depends on it.
 
 Every later sign-in
-    user name + password, then a one-time code e-mailed to the administrator's address. The second step is not optional and
-    there is no "remember this device". Player accounts have no second step; this is the admin page only.
+    user name + password. There is NO second factor: the password is the only thing between the internet and this page, so
+    make it long and unique, and consider limiting /admin to your own address in the proxy (see docs/CLOUD.md).
 
 What protects it
-    * codes: 8 digits, from `secrets`, stored only as an HMAC under a server secret, valid `admin_otp_minutes`, five tries,
-      single use; at most 3 mails per sign-in attempt, 60 s apart; mail volume is capped per address and overall;
     * passwords: scrypt (same as players), compared in constant time, a dummy hash is checked for unknown user names so the
-      answer does not reveal which names exist; failures are throttled per client (IPv6: per /64) and overall;
+      answer does not reveal which names exist; failures are throttled per client (IPv6: per /64) and overall (so someone
+      with many addresses can lock the sign-in for a while, but cannot get in faster);
     * sessions: random 256-bit tokens (only their hash is stored) in `Secure; HttpOnly; SameSite=Strict` cookies limited to
       /admin, ended by logout, by `admin_idle_minutes` without a request, by `admin_session_hours` in total, and by a change of
       the client's network address;
@@ -25,16 +24,16 @@ What protects it
       may only post to this site), every value escaped;
     * everything that matters is written to the audit log (shown on the Account page).
 
-Losing the e-mail account (or a broken mail setup) locks the page, by design; `python -m orbz_server admin-web reset`
-on the server removes the administrator so the first-visit setup can be done again.
+A forgotten password: `python -m orbz_server admin-web reset` on the server removes the administrator so the first-visit setup
+can be done again.
 """
 import hashlib
 import hmac
-import json
 import logging
 import re
 import secrets
 import sqlite3
+import threading
 from urllib.parse import parse_qsl, urlsplit
 
 from . import auth
@@ -45,14 +44,10 @@ from .web import Bad, e, n, when
 log = logging.getLogger("orbz_server.admin")
 
 MAX_BODY = 8192
-OTP_TRIES = 5
-OTP_SENDS = 3
-OTP_GAP = 60
 PAGE = 50
-COOKIE_SESSION, COOKIE_PENDING, COOKIE_ANON = "orbz_admin", "orbz_pend", "orbz_csrf"
+COOKIE_SESSION, COOKIE_ANON = "orbz_admin", "orbz_csrf"
 
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{3,32}\Z")
-_CODE = re.compile(r"^[0-9]{8}\Z")
 _CRC = re.compile(r"^-?[0-9]{1,12}\Z")
 _HASH = re.compile(r"^[0-9a-f]{64}\Z")
 _INT = re.compile(r"^[0-9]{1,10}\Z")
@@ -75,7 +70,7 @@ class Req:
         self.method, self.path, self.query, self.ip, self.headers, self.form, self.now = method, path, query, ip, headers, form, now
         self.cookies = {}
         self.out = []                 # Set-Cookie lines to send
-        self.session = self.pending = None
+        self.session = None
         self.token = ""               # the cookie value that identifies this client for CSRF purposes
 
 
@@ -89,6 +84,7 @@ class AdminWeb:
         self._now = now
         self._dummy = None
         self._secret_key = None
+        self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ small pieces
     def now(self):
@@ -100,11 +96,14 @@ class AdminWeb:
 
     def secret(self):
         if self._secret_key is None:
-            v = self.app.rank._meta_get("admin_secret", "")
-            if len(v) != 64:
-                v = secrets.token_hex(32)
-                self.app.rank._meta_set("admin_secret", v)
-            self._secret_key = bytes.fromhex(v)
+            with self._lock:
+                if self._secret_key is None:
+                    self.db.x("INSERT OR IGNORE INTO meta (k, v) VALUES ('admin_secret', ?)", (secrets.token_hex(32),))
+                    v = self.app.rank._meta_get("admin_secret", "")
+                    if len(v) != 64:              # damaged value: replace it
+                        v = secrets.token_hex(32)
+                        self.app.rank._meta_set("admin_secret", v)
+                    self._secret_key = bytes.fromhex(v)
         return self._secret_key
 
     def mac(self, *parts):
@@ -112,9 +111,6 @@ class AdminWeb:
 
     def has_admin(self):
         return bool(self.db.scalar("SELECT COUNT(*) FROM admin_user", (), 0))
-
-    def mail_ready(self):
-        return bool(getattr(self.mailer, "configured", True))
 
     def setup_code(self):
         v = self.app.rank._meta_get("admin_setup_code", "")
@@ -133,14 +129,11 @@ class AdminWeb:
         else:
             log.warning("admin page: no administrator yet and admin_setup_code_required is off: the first visitor to %s "
                         "will create the account. Do it now.", where)
-        if not self.mail_ready():
-            log.warning("admin page: smtp_host / mail_from are not configured, so the one-time codes cannot be sent and the "
-                        "administrator cannot be created until they are")
 
     def reset(self):
-        """Remove the administrator and every session / pending code (CLI `admin-web reset`)."""
+        """Remove the administrator and every session (CLI `admin-web reset`)."""
         with self.db.transaction():
-            for t in ("admin_user", "admin_sessions", "admin_pending"):
+            for t in ("admin_user", "admin_sessions"):
                 self.db.x("DELETE FROM %s" % t)
             self.db.x("DELETE FROM meta WHERE k = 'admin_setup_code'")
         self.db.x("INSERT INTO admin_audit (ts, ip, event, detail) VALUES (?,?,?,?)", (int(self.now()), "cli", "reset", "administrator removed"))
@@ -160,15 +153,21 @@ class AdminWeb:
                 form = dict(reversed(parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=24)))
             query = dict(reversed(parse_qsl(qs[:300], keep_blank_values=True, max_num_fields=8)))
             req = Req(method, path.rstrip("/") or "/", query, ip, headers, form, now)
-            for part in headers.get("Cookie", "").split(";"):
+            lines = headers.get_all("Cookie") if hasattr(headers, "get_all") else [headers.get("Cookie", "")]
+            for part in ";".join(x for x in (lines or []) if x).split(";"):   # a proxy may send several Cookie lines (HTTP/2 splits them)
                 k, _, v = part.strip().partition("=")
-                if k in (COOKIE_SESSION, COOKIE_PENDING, COOKIE_ANON) and re.match(r"^[A-Za-z0-9_-]{20,80}\Z", v):
+                if k in (COOKIE_SESSION, COOKIE_ANON) and re.match(r"^[A-Za-z0-9_-]{20,80}\Z", v):
                     req.cookies[k] = v
             if method == "POST":
                 self.check_origin(req)
+            had_cookie = COOKIE_SESSION in req.cookies or COOKIE_ANON in req.cookies
             self.identify(req)
             if method == "POST":
                 if not hmac.compare_digest(req.form.get("csrf", ""), self.csrf(req)):
+                    log.warning("admin: refused a POST to %s from %s: %s", req.path, net_key(ip),
+                                "the browser sent no admin cookie (cookies blocked, or a proxy dropped them)" if not had_cookie else
+                                "the form's token does not match the cookie (an old page, or the server's secret changed)"
+                                if req.form.get("csrf") else "the form carried no token")
                     raise Bad(403)
                 return self.post(req)
             return self.get(req)
@@ -185,6 +184,8 @@ class AdminWeb:
         allowed = {req.headers.get("Host", "")}
         if self.cfg.public_url:
             allowed.add(urlsplit(self.cfg.public_url).netloc)
+        if origin == "null" and req.headers.get("Sec-Fetch-Site") == "same-origin":
+            return                              # browsers say so themselves; a page from another site is "cross-site" here
         if origin == "null" or urlsplit(origin).netloc not in allowed:
             log.warning("admin: refused a POST from origin %r (set public_url if a proxy changes the Host header)", origin[:80])
             raise Bad(403)
@@ -199,26 +200,11 @@ class AdminWeb:
                 req.token = tok
             elif row:
                 self.db.x("DELETE FROM admin_sessions WHERE token_hash = ?", (row["token_hash"],))
-        tok = req.cookies.get(COOKIE_PENDING)
-        if tok and not req.session:
-            row = self.db.one("SELECT * FROM admin_pending WHERE token_hash = ?", (_sha(tok),))
-            if row and net_key(row["ip"]) == net_key(req.ip) and req.now - row["created"] < 3600:
-                req.pending = row
-                req.token = tok
         if not req.token:
             req.token = req.cookies.get(COOKIE_ANON, "")
             if not req.token:
                 req.token = secrets.token_urlsafe(24)
                 req.out.append(_cookie_line(COOKIE_ANON, req.token))
-
-    def drop_pending(self, req):
-        """Forget the half-finished sign-in: forms rendered from now on belong to an anonymous visitor again."""
-        if req.pending:
-            self.db.x("DELETE FROM admin_pending WHERE token_hash = ?", (req.pending["token_hash"],))
-        req.out.append(_cookie_line(COOKIE_PENDING, "", True))
-        req.pending = None
-        req.token = secrets.token_urlsafe(24)
-        req.out.append(_cookie_line(COOKIE_ANON, req.token))
 
     def session_ok(self, row, req):
         if req.now - row["created"] > self.cfg.admin_session_hours * 3600:
@@ -234,24 +220,30 @@ class AdminWeb:
         return self.mac("csrf", req.token)[:40]
 
     # ------------------------------------------------------------------ responses
+    def layout(self, title, body):
+        """The site's page frame, with one change: the referrer policy is same-origin, not no-referrer. A browser submitting a form
+        under "no-referrer" sends `Origin: null` even to the very site the page came from, which the Origin check (rightly) refuses."""
+        return self.web.layout(title, body).replace('<meta name="referrer" content="no-referrer">',
+                                                    '<meta name="referrer" content="same-origin">', 1)
+
     def respond(self, req, status, title, body, extra=()):
-        page = self.web.layout(title, body).encode("utf-8")
-        h = self.web._headers("text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
+        page = self.layout(title, body).encode("utf-8")
+        h = self.web._headers("text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "same-origin"})
         out = list(h.items()) + [("Set-Cookie", c) for c in req.out] + list(extra)
         return status, out, page
 
     def redirect(self, req, to, note=""):
         if note:
             to += ("&" if "?" in to else "?") + "n=" + note
-        h = self.web._headers("text/plain; charset=utf-8", {"Cache-Control": "no-store", "Location": to})
+        h = self.web._headers("text/plain; charset=utf-8", {"Cache-Control": "no-store", "Location": to, "Referrer-Policy": "same-origin"})
         return 303, list(h.items()) + [("Set-Cookie", c) for c in req.out], b""
 
     def error(self, status):
         text = {403: "That request was refused. Go back, reload the page and try again.", 404: "There is nothing at this address.",
                 405: "That is not allowed.", 500: "Something went wrong on our side."}.get(status, "Error")
-        body = self.web.layout("Error", '<div class="panel"><h1>%d</h1><p>%s</p><p><a href="/admin">Back to the admin page</a></p></div>'
+        body = self.layout("Error", '<div class="panel"><h1>%d</h1><p>%s</p><p><a href="/admin">Back to the admin page</a></p></div>'
                                % (status, e(text))).encode("utf-8")
-        h = self.web._headers("text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
+        h = self.web._headers("text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "same-origin"})
         return status, list(h.items()), body
 
     def form(self, req, action, inner, button, extra_cls=""):
@@ -301,28 +293,19 @@ class AdminWeb:
         raise Bad(404)
 
     def entry(self, req, error="", values=None, status=200):
-        """What an anonymous visitor sees: setup, the code box, or the sign-in form."""
+        """What an anonymous visitor sees: the setup form or the sign-in form."""
         v = values or {}
         if not self.has_admin():
             return self.setup_page(req, error, v, status)
-        if req.pending:
-            return self.otp_page(req, error, status)
         body = ('<div class="panel narrow"><h1>Administration</h1>%s%s</div>'
                 % (self.notice_box(error) if error else "",
                    self.form(req, "/admin/login", self.field("username", "User name", maxlen=32, value=v.get("username", ""),
                                                              extra='autocomplete="username"') +
                              self.field("password", "Password", "password", maxlen=128, extra='autocomplete="current-password"'),
-                             "Continue") +
-                   '<p class="small dim">A one-time code will be e-mailed to the administrator\'s address.</p>'))
+                             "Sign in")))
         return self.respond(req, status, "Administration", body)
 
     def setup_page(self, req, error, v, status):
-        if not self.mail_ready():
-            body = ('<div class="panel narrow"><h1>Set up the administrator</h1>'
-                    '<p>One-time codes are e-mailed to the administrator at every sign-in, so this server needs a mail account first.'
-                    ' Set <code>smtp_host</code>, <code>mail_from</code> (and <code>smtp_user</code> / <code>smtp_password</code> if '
-                    'your mail server wants them) in the server configuration, restart the server and reload this page.</p></div>')
-            return self.respond(req, 200, "Set up the administrator", body)
         code = ""
         if self.cfg.admin_setup_code_required:
             code = self.field("code", "Setup code", maxlen=40, hint="printed in the server log when it started; "
@@ -330,40 +313,15 @@ class AdminWeb:
         inner = (self.field("username", "Administrator user name", maxlen=32, value=v.get("username", ""),
                             hint="3-32 letters, digits, . _ -", extra='autocomplete="username"') +
                  self.field("email", "E-mail address", "email", maxlen=100, value=v.get("email", ""),
-                            hint="one-time codes go here, at every sign-in", extra='autocomplete="email"') +
+                            hint="only used for a notice when the password is changed", extra='autocomplete="email"') +
                  self.field("password", "Password", "password", maxlen=128, hint="at least %d characters" % self.cfg.admin_min_password,
                             extra='autocomplete="new-password"') +
                  self.field("password2", "Password again", "password", maxlen=128, extra='autocomplete="new-password"') + code)
         body = ('<div class="panel narrow"><h1>Set up the administrator</h1>'
-                '<p>This page has no administrator yet. Choose the user name, password and e-mail address; a code will be sent to '
-                'the address to prove it works, and the account is created when you type it in.</p>%s%s</div>'
-                % (self.notice_box(error) if error else "", self.form(req, "/admin/setup", inner, "Send me a code")))
+                '<p>This page has no administrator yet. Choose the user name, e-mail address and a long, unique password; the '
+                'account is created and you are signed in. There is no second sign-in step, so the password is what protects this page.</p>%s%s</div>'
+                % (self.notice_box(error) if error else "", self.form(req, "/admin/setup", inner, "Create the administrator")))
         return self.respond(req, status, "Set up the administrator", body)
-
-    def otp_page(self, req, error="", status=200):
-        row = req.pending
-        what = "create the administrator account" if row["kind"] == "setup" else "sign in"
-        can_resend = row["sent"] < OTP_SENDS
-        body = ('<div class="panel narrow"><h1>Enter your code</h1>'
-                '<p>We e-mailed an 8-digit code to <b>%s</b>. Enter it to %s. It is good for %d minutes.</p>%s%s%s%s</div>'
-                % (e(self.masked(row)), what, self.cfg.admin_otp_minutes, self.notice_box(error) if error else "",
-                   self.form(req, "/admin/otp", self.field("code", "Code", "text", maxlen=12,
-                                                           extra='inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*"'),
-                             "Verify"),
-                   self.form(req, "/admin/resend", "", "Send a new code", "inline") if can_resend else "",
-                   self.form(req, "/admin/cancel", "", "Start over", "inline")))
-        return self.respond(req, status, "Enter your code", body)
-
-    def masked(self, row):
-        addr = self.pending_email(row)
-        local, _, dom = addr.partition("@")
-        return (local[:1] + "***@" + dom) if local else "your address"
-
-    def pending_email(self, row):
-        if row["kind"] == "setup":
-            return json.loads(row["data"]).get("email", "")
-        a = self.db.one("SELECT email FROM admin_user WHERE id = 1")
-        return a["email"] if a else ""
 
     # ------------------------------------------------------------------ POST: sign-in and setup
     def post(self, req):
@@ -372,13 +330,6 @@ class AdminWeb:
             return self.do_setup(req)
         if p == "/admin/login":
             return self.do_login(req)
-        if p == "/admin/otp":
-            return self.do_otp(req)
-        if p == "/admin/resend":
-            return self.do_resend(req)
-        if p == "/admin/cancel":
-            self.drop_pending(req)
-            return self.redirect(req, "/admin")
         if not req.session:
             return self.redirect(req, "/admin")
         return self.admin_post(req)
@@ -408,8 +359,6 @@ class AdminWeb:
         v = {"username": f.get("username", "")[:32], "email": f.get("email", "")[:100]}
         if self.fail_limited(req, "adminsetup", 8, 30):
             return self.too_many(req, v)
-        if not self.mail_ready():
-            return self.setup_page(req, "", v, 200)
         self.th.hit("adminsetup", req.ip, req.now)
         self.th.hit("adminsetup", "*", req.now)
         if self.cfg.admin_setup_code_required:
@@ -425,45 +374,29 @@ class AdminWeb:
         err = self.valid_new_password(pw, f.get("password2", ""), name)
         if err:
             return self.entry(req, err, v, 400)
-        data = json.dumps({"name": name, "email": email, "pass_hash": auth.hash_password(pw)})
-        return self.start_otp(req, "setup", data, email, v)
-
-    def start_otp(self, req, kind, data, email, v=None):
-        if self.fail_limited(req, "adminmail", 5, 12, 3600):
-            return self.too_many(req, v)
-        self.th.hit("adminmail", req.ip, req.now)
-        self.th.hit("adminmail", "*", req.now)
-        self.purge(req.now)
-        tok = secrets.token_urlsafe(32)
-        code = "%08d" % secrets.randbelow(10 ** 8)
-        th = _sha(tok)
-        self.db.x("INSERT INTO admin_pending (token_hash, kind, created, ip, otp_hash, otp_expires, last_sent, data) VALUES (?,?,?,?,?,?,?,?)",
-                  (th, kind, req.now, net_key(req.ip), self.mac("otp", th, code), req.now + self.cfg.admin_otp_minutes * 60, req.now, data))
-        if not self.send_code(req, email, code, kind):
-            self.db.x("DELETE FROM admin_pending WHERE token_hash = ?", (th,))
-            self.audit(req, "otp-mail-failed", kind)
-            return self.entry(req, "The e-mail with the code could not be sent. Check the mail settings in the server log.", v, 502)
-        self.audit(req, "otp-sent", kind)
-        req.out.append(_cookie_line(COOKIE_PENDING, tok))
-        req.token = tok
-        req.pending = self.db.one("SELECT * FROM admin_pending WHERE token_hash = ?", (th,))
-        return self.otp_page(req)
-
-    def send_code(self, req, email, code, kind):
-        what = "create the administrator account" if kind == "setup" else "sign in"
-        body = ("Your one-time code to %s on %s:\n\n    %s\n\nIt is valid for %d minutes and can be used once.\n"
-                "The request came from %s. If that was not you, do not enter the code, and change your password.\n"
-                % (what, self.cfg.web_site_name, code, self.cfg.admin_otp_minutes, net_key(req.ip)))
         try:
-            return bool(self.mailer.send(email, "%s admin code: %s" % (self.cfg.web_site_name, code), body))
-        except Exception:
-            log.exception("sending the admin code failed")
-            return False
+            self.db.x("INSERT INTO admin_user (id, name, email, pass_hash, created) VALUES (1,?,?,?,?)",
+                      (name, email, auth.hash_password(pw), req.now))
+        except sqlite3.IntegrityError:
+            return self.redirect(req, "/admin")
+        self.db.x("DELETE FROM meta WHERE k = 'admin_setup_code'")
+        self.audit(req, "setup", name)
+        return self.sign_in(req)
 
     def purge(self, now):
-        self.db.x("DELETE FROM admin_pending WHERE created < ?", (now - 3600,))
         self.db.x("DELETE FROM admin_sessions WHERE created < ? OR last_seen < ?",
                   (now - self.cfg.admin_session_hours * 3600, now - self.cfg.admin_idle_minutes * 60))
+
+    def sign_in(self, req):
+        """Start a session with a new random token (never one that was on a form), then back to the overview."""
+        self.purge(req.now)
+        self.db.x("UPDATE admin_user SET last_login = ? WHERE id = 1", (req.now,))
+        tok = secrets.token_urlsafe(32)
+        self.db.x("INSERT INTO admin_sessions (token_hash, created, last_seen, ip) VALUES (?,?,?,?)", (_sha(tok), req.now, req.now, net_key(req.ip)))
+        self.audit(req, "login")
+        req.out.append(_cookie_line(COOKIE_SESSION, tok))
+        req.out.append(_cookie_line(COOKIE_ANON, "", True))
+        return self.redirect(req, "/admin")
 
     def do_login(self, req):
         if not self.has_admin():
@@ -482,68 +415,7 @@ class AdminWeb:
             self.th.hit("adminfail", "*", req.now)
             self.audit(req, "login-failed")
             return self.entry(req, "Wrong user name or password.", v, 401)
-        return self.start_otp(req, "login", "", a["email"], v)
-
-    def do_otp(self, req):
-        row = req.pending
-        if not row:
-            return self.redirect(req, "/admin")
-        if self.th.limited("adminfail", req.ip, 8, 900, req.now):
-            return self.too_many(req)
-        code = re.sub(r"\s", "", req.form.get("code", ""))
-        th = row["token_hash"]
-        if req.now > row["otp_expires"] or row["tries"] >= OTP_TRIES:
-            self.drop_pending(req)
-            return self.entry(req, "That code has expired or was tried too often. Start again.", None, 410)
-        self.db.x("UPDATE admin_pending SET tries = tries + 1 WHERE token_hash = ?", (th,))
-        if not (_CODE.match(code) and hmac.compare_digest(self.mac("otp", th, code), row["otp_hash"])):
-            self.th.hit("adminfail", req.ip, req.now)
-            self.audit(req, "otp-wrong", row["kind"])
-            left = OTP_TRIES - row["tries"] - 1
-            if left <= 0:
-                self.drop_pending(req)
-                return self.entry(req, "That was the last try. Start again.", None, 401)
-            return self.otp_page(req, "That code is not right (%d %s left)." % (left, "try" if left == 1 else "tries"), 401)
-        if row["kind"] == "setup":
-            if self.has_admin():
-                return self.redirect(req, "/admin")
-            d = json.loads(row["data"])
-            try:
-                self.db.x("INSERT INTO admin_user (id, name, email, pass_hash, created) VALUES (1,?,?,?,?)",
-                          (d["name"], d["email"], d["pass_hash"], req.now))
-            except sqlite3.IntegrityError:
-                return self.redirect(req, "/admin")
-            self.db.x("DELETE FROM meta WHERE k = 'admin_setup_code'")
-            self.audit(req, "setup", d["name"])
-        self.db.x("DELETE FROM admin_pending WHERE token_hash = ?", (th,))
-        self.db.x("UPDATE admin_user SET last_login = ? WHERE id = 1", (req.now,))
-        tok = secrets.token_urlsafe(32)
-        self.db.x("INSERT INTO admin_sessions (token_hash, created, last_seen, ip) VALUES (?,?,?,?)", (_sha(tok), req.now, req.now, net_key(req.ip)))
-        self.audit(req, "login")
-        req.out.append(_cookie_line(COOKIE_PENDING, "", True))
-        req.out.append(_cookie_line(COOKIE_SESSION, tok))
-        return self.redirect(req, "/admin")
-
-    def do_resend(self, req):
-        row = req.pending
-        if not row:
-            return self.redirect(req, "/admin")
-        if row["sent"] >= OTP_SENDS:
-            return self.otp_page(req, "No more codes can be sent for this attempt. Start over.", 429)
-        if req.now - row["last_sent"] < OTP_GAP:
-            return self.otp_page(req, "Please wait a minute before asking for another code.", 429)
-        if self.fail_limited(req, "adminmail", 5, 12, 3600):
-            return self.too_many(req)
-        self.th.hit("adminmail", req.ip, req.now)
-        self.th.hit("adminmail", "*", req.now)
-        code = "%08d" % secrets.randbelow(10 ** 8)
-        if not self.send_code(req, self.pending_email(row), code, row["kind"]):
-            return self.otp_page(req, "The e-mail could not be sent.", 502)
-        self.db.x("UPDATE admin_pending SET otp_hash = ?, otp_expires = ?, tries = 0, sent = sent + 1, last_sent = ? WHERE token_hash = ?",
-                  (self.mac("otp", row["token_hash"], code), req.now + self.cfg.admin_otp_minutes * 60, req.now, row["token_hash"]))
-        self.audit(req, "otp-resent", row["kind"])
-        req.pending = self.db.one("SELECT * FROM admin_pending WHERE token_hash = ?", (row["token_hash"],))
-        return self.otp_page(req)
+        return self.sign_in(req)
 
     # ------------------------------------------------------------------ GET pages (signed in)
     def count(self, sql, args=()):
@@ -676,7 +548,7 @@ class AdminWeb:
     def account(self, req):
         a = self.db.one("SELECT * FROM admin_user WHERE id = 1")
         sessions = self.count("SELECT COUNT(*) FROM admin_sessions")
-        info = ('<p>Signed in as <b>%s</b> &middot; one-time codes go to <b>%s</b> &middot; open admin sessions: %d</p>'
+        info = ('<p>Signed in as <b>%s</b> &middot; notices go to <b>%s</b> &middot; open admin sessions: %d</p>'
                 % (e(a["name"]), e(a["email"]), sessions))
         pw = self.form(req, "/admin/account/password",
                        self.field("current", "Current password", "password", maxlen=128, extra='autocomplete="current-password"') +
@@ -687,7 +559,7 @@ class AdminWeb:
         out = self.form(req, "/admin/account/signout-others", "", "Sign out all other sessions", "inline")
         return self.respond(req, 200, "Account", self.shell(req, "Account", info + "<h2>Password</h2>" + pw + "<h2>Sessions</h2>" + out
                                                            + self.audit_table(50, "Audit log")
-                                                           + '<p class="small dim">To change the e-mail address, or if you lose access to it, run '
+                                                           + '<p class="small dim">To change the e-mail address, or if you forget the password, run '
                                                              '<code>python -m orbz_server admin-web reset</code> on the server and set the account up again.</p>'))
 
     # ------------------------------------------------------------------ POST: actions (signed in)
@@ -731,6 +603,7 @@ class AdminWeb:
             else:
                 with self.db.transaction():
                     self.db.x("DELETE FROM course_scores WHERE hash = ?", (h,))
+                    self.db.x("DELETE FROM course_times WHERE hash = ?", (h,))
                     self.db.x("DELETE FROM courses WHERE hash = ?", (h,))
                 self.audit(req, "course-delete", h[:16])
             return self.redirect(req, "/admin/courses", "done")
@@ -773,7 +646,8 @@ class AdminWeb:
                 return self.redirect(req, back, "wrong")
             with self.db.transaction():
                 for sql in ("DELETE FROM sessions WHERE player_id = ?", "DELETE FROM solo_scores WHERE player_id = ?",
-                            "DELETE FROM course_scores WHERE player_id = ?", "DELETE FROM match_players WHERE player_id = ?",
+                            "DELETE FROM course_scores WHERE player_id = ?", "DELETE FROM course_times WHERE player_id = ?",
+                            "DELETE FROM match_players WHERE player_id = ?",
                             "DELETE FROM players WHERE id = ?"):
                     self.db.x(sql, (pid,))
             back = "/admin/players"

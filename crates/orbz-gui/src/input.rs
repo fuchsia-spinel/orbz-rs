@@ -222,6 +222,12 @@ fn press(it: &mut Interp, id: ObjId, p: Pt) {
                 }
             }
         }
+        Kind::Bitmap => {
+            // a picture with a `command` can be clicked (the lobby's ready/not-ready icon)
+            if !field(it, id, "command").is_empty() {
+                g.0.borrow_mut().node(id).down = true;
+            }
+        }
         Kind::Window => {
             let ext = extent(it, id);
             let title_h = 40.min(ext.1);
@@ -527,11 +533,21 @@ fn edit_key(it: &mut Interp, id: ObjId, k: &Key) -> bool {
             let alt = field(it, id, "altcommand");
             call(it, id, "onreturn", &[]);
             if !alt.is_empty() {
+                it.set_global("ThisControl", id as f64); // altCommand strings refer to the control as $ThisControl
                 it.eval_str(&alt);
             }
             return true;
         }
-        "escape" | "tab" => return false,
+        "escape" => {
+            let esc = field(it, id, "escapecommand");
+            if esc.is_empty() {
+                return false;
+            }
+            it.set_global("ThisControl", id as f64);
+            it.eval_str(&esc);
+            return true;
+        }
+        "tab" => return false,
         _ => match k.ch {
             Some(c) if !c.is_control() && !k.ctrl && !k.alt => {
                 let numbers_only = profile_of(it, id).map(|p| Profile::read(it, p).number_only).unwrap_or(false);
@@ -621,6 +637,36 @@ mod tests {
         assert_eq!(it.get_global("hits").as_string(), "plain ");
         click_at(&mut it, 50, 75);
         assert_eq!(it.get_global("hits").as_string(), "plain cmd(tCmd)");
+    }
+
+    #[test]
+    fn a_picture_with_a_command_can_be_clicked_and_a_text_field_runs_its_enter_and_escape_commands() {
+        let mut it = Interp::new();
+        crate::install(&mut it, (640, 480), false);
+        it.eval_str(
+            r#"
+            $hits = "";
+            new GuiCanvas(Canvas);
+            new GuiControl(tDlg) {
+                profile = "GuiDefaultProfile"; extent = "640 480";
+                new GuiBitmapCtrl(tIcon) { profile = "GuiDefaultProfile"; position = "10 10"; extent = "16 16"; command = "$hits = $hits @ \"icon(\" @ $ThisControl.getName() @ \") \";"; };
+                new GuiTextEditCtrl(tEdit) { profile = "GuiDefaultProfile"; position = "10 60"; extent = "200 30"; altCommand = "$hits = $hits @ \"enter(\" @ $ThisControl.getValue() @ \") \"; $ThisControl.setValue(\"\");"; escapeCommand = "$hits = $hits @ \"esc \";"; };
+            };
+            Canvas.setContent(tDlg);
+            "#,
+        );
+        click_at(&mut it, 15, 15);
+        assert_eq!(it.get_global("hits").as_string(), "icon(tIcon) ");
+        click_at(&mut it, 50, 75);
+        for c in "hi".chars() {
+            super::key(&mut it, &Key { name: c.to_string(), down: true, ch: Some(c), ctrl: false, alt: false, shift: false });
+        }
+        super::key(&mut it, &Key { name: "return".into(), down: true, ch: None, ctrl: false, alt: false, shift: false });
+        assert_eq!(it.get_global("hits").as_string(), "icon(tIcon) enter(hi) ");
+        let id = it.find_object_str("tEdit").unwrap();
+        assert_eq!(it.get_field(id, "text").as_string(), "");
+        super::key(&mut it, &Key { name: "escape".into(), down: true, ch: None, ctrl: false, alt: false, shift: false });
+        assert_eq!(it.get_global("hits").as_string(), "icon(tIcon) enter(hi) esc ");
     }
 
     #[test]

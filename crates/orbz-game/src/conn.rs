@@ -75,6 +75,20 @@ pub fn install(it: &mut Interp) {
         Value::from(1.0)
     });
 
+    // A bot ("Botz"): a connection with no client behind it. The scripts do the rest (`AIConnection::` functions in botz.cs choose
+    // targets and shoot; every `isAIControlled()` check skips what only a person needs: loading, camera, messages).
+    it.register_fn("aiAddPlayer", |it, a| {
+        let name = a.first().map(|v| detag(it, v)).unwrap_or_default();
+        let bot = it.create_object("AIConnection", None, false);
+        it.set_field(bot, "address", "ai");
+        if let Some(g) = it.find_object_str("ClientGroup") {
+            it.add_to_group(g, bot);
+        }
+        // no account (so nothing to look up or post), no rank
+        it.call_method_opt(bot, "onconnect", &[Value::from(name), Value::from(""), Value::from(0.0)]);
+        Value::from(bot as f64)
+    });
+
     it.register_fn("commandToClient", |it, a| {
         let Some(client) = arg_obj(it, a, 0) else { return Value::default() };
         let tag = detag(it, a.get(1).unwrap_or(&Value::default()));
@@ -120,7 +134,7 @@ pub fn install(it: &mut Interp) {
 
     // ---- GameConnection methods
     it.register_method("GameConnection", "getAddress", |it, this, _| Value::from(it.get_field(this, "address").as_string()));
-    it.register_method("GameConnection", "isAIControlled", |_, _, _| Value::from(0.0));
+    it.register_method("GameConnection", "isAIControlled", |it, this, _| Value::from(if is_bot(it, this) { 1.0 } else { 0.0 }));
     it.register_method("GameConnection", "isLocal", |it, this, _| Value::from(if crate::net::is_remote_conn(it, this) { 0.0 } else { 1.0 }));
     for name in ["setMissionCRC", "transmitPaths", "clearPaths", "resetGhosting", "setFirstPerson", "setBlackOut", "setConnectArgs", "setJoinPassword", "setControlCameraFov", "setLagIcon"] {
         it.register_method("GameConnection", name, |_, _, _| Value::default());
@@ -198,9 +212,17 @@ pub fn install(it: &mut Interp) {
                 it.delete_object(c);
             }
         }
+        if is_bot(it, this) {
+            it.call_method_opt(this, "ondrop", &[Value::from("")]);
+        }
         it.delete_object(this);
         Value::default()
     });
+}
+
+/// Whether the connection is a bot (`aiAddPlayer`).
+pub fn is_bot(it: &Interp, c: ObjId) -> bool {
+    it.objects.get(&c).map(|o| o.class.eq_ignore_ascii_case("AIConnection")).unwrap_or(false)
 }
 
 /// Replaces `%1`..`%n` (n up to 13) by the matching argument (empty when missing).

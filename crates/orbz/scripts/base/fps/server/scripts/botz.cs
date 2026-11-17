@@ -489,6 +489,8 @@ function addBot(%level)
             }
         }
     }
+    // a match with a bot in it is never posted to the rank server: ranks come from people only
+    $Game::botsInMatch = 1;
     %bot = aiAddPlayer(%botName);
     if (%level $= "")
     {

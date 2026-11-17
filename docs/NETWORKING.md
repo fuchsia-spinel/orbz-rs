@@ -125,13 +125,27 @@ Scene classes the courses use that are not replicated: `fxFoliageReplicator` (55
 `fxLightDB`, `Precipitation` and `Lightning`. This port does not draw them in single-player either, so a client sees what a
 single-player game sees.
 
+**Smooth motion on a client** (`objs.rs`, `net.rs`, `net/predict.rs`)
+* Other players' balls are drawn about 1.5 ticks (48 ms) late, between samples the client already has (a three-sample
+  buffer driven by a smoothed tick clock; never extrapolated, so they neither overshoot nor jump when a datagram is late, and
+  they stop smoothly).
+* The player's **own** ball is predicted. When the shoot command goes out, the client runs the same `ball::advance` physics on its
+  ghosts of the course from the aim and power it already has, so the ball leaves at once and moves on every client tick. The
+  host's ball record carries velocity, flags, a `setVelocity` counter (`impulse`) and the ticks moved since (`k`); the client
+  compares each snapshot with what it predicted for tick `k` and, if they differ by more than 6 cm or 0.4 m/s, **rolls back**:
+  it takes the host's state for that tick and replays the physics up to the present. What the player sees before and after is
+  the same; the difference is a correction that melts away in about 0.1 s (more than 15 m is a teleport and is just taken).
+  A shot the host refuses is dropped after about a second. `$Pref::Client::Predict = 0` (or `ORBZ_NO_PREDICT=1`) turns it off.
+  The host sends which ball is the player's (`S_OWNBALL`); protocol 3.
+* Datagrams with ball records are cut at 900 bytes (the transport refuses more than 1000, which used to drop updates silently
+  when many balls moved at once).
+
 **Caveats**
 * Not run on Windows or on a real network: only loopback and the Python master on this machine, and the master only over
   plain HTTP (the TLS client is not compiled in the sandbox). A symmetric NAT on both sides
   still needs the relay.
 * One-shot effects (sounds, particle bursts tied to a script event on the host) are not sent; what is ghosted looks right but a
-  client hears fewer sounds than the host. A jitter buffer for the ghosts' transforms is not built (they are applied as they
-  arrive and the existing tick interpolation smooths them).
+  client hears fewer sounds than the host.
 * The client trusts the host with its game state, and the host trusts the client with its aim and the commands the scripts
   allow (rate-limited); there is no cheat detection beyond that. A host can still lie about results it posts (it runs the
   game); the ticket stops a *player* from posing as another account, not a host from inventing a match.
@@ -143,3 +157,14 @@ single-player game sees.
 `$Sim::Time` (the simulation clock in seconds) was never set by the script interpreter, so a match's duration came out 0 and the
 rank service rejected every result a host posted (its minimum is 20 s). It is now published by `Interp::advance_time`
 (`crates/torquescript`, with a test), which also fixes the time-left shown to spectators and the duration of solo runs.
+
+## Botz in a hosted match
+
+The host's lobby has the original Botz menu (Add / Remove). A bot is a server-side `AIConnection` with no machine behind it:
+it appears in the player list, has a ball that is ghosted to every client like any other, and takes its shots from the
+unchanged `botz.cs` logic (`getGaussianRandom(mean, sigma, min, max)` now honours its arguments, so a bot's power is its
+skill level's mean ± sigma). Only the host can add or remove them.
+
+A bot has no account, so it can never be ranked. Any match in which a bot took part sets `$Game::botsInMatch` and the host
+does not post that match's results to the rank server at all (ranks cannot be worked out fairly with a bot in the field).
+Matches without bots are posted as before. `tools/e2e/botz.py` checks all of this headless.

@@ -49,6 +49,8 @@ enum Done {
 
 struct Heartbeat {
     stop: Arc<AtomicBool>,
+    /// set to make the thread beat now (a player joined or left, a new mission): the master then re-reads the game's details
+    wake: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -477,7 +479,7 @@ pub fn register(it: &mut Interp) {
         Value::default()
     });
     it.register_fn("refreshmasterserverlist", |it, _| {
-        // a new mission: tell the master at once
+        // a new mission, or somebody joined or left: tell the master at once
         start_heartbeat(it);
         Value::default()
     });
@@ -520,9 +522,11 @@ fn start_heartbeat(it: &mut Interp) {
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
+    let wake = Arc::new(AtomicBool::new(false));
     let st = state(it);
     // already announcing: the next beat (and the master's own refresh) carries the new mission details
-    if st.browse.heartbeat.is_some() {
+    if let Some(h) = &st.browse.heartbeat {
+        h.wake.store(true, Ordering::Relaxed);
         return;
     }
     let agent = st.browse.agent.clone();
@@ -532,7 +536,7 @@ fn start_heartbeat(it: &mut Interp) {
         it.error("startHeartbeat(): not signed in to the master server, the game will not be listed");
         return;
     };
-    let (server2, stop2) = (server.clone(), stop.clone());
+    let (server2, stop2, wake2) = (server.clone(), stop.clone(), wake.clone());
     let thread = std::thread::Builder::new().name("orbz-heartbeat".into()).spawn(move || {
         let ask = |body: String| -> Result<String, String> {
             let mut req = base.clone();
@@ -550,7 +554,10 @@ fn start_heartbeat(it: &mut Interp) {
                 Err(e) => eprintln!("orbz: NAT traversal off, listing the plain address ({})", e),
             }
         }
+        // listed under the plain address by an earlier beat? (the first beat can go out before the router mapping is known)
+        let mut listed_plain = false;
         'beats: loop {
+            wake2.store(false, Ordering::Relaxed);
             let mut body = format!("d=heartbeat^{}", port);
             if let (Some(a), Some(n)) = (&agent, nonce) {
                 let t0 = std::time::Instant::now();
@@ -558,8 +565,16 @@ fn start_heartbeat(it: &mut Interp) {
                     std::thread::sleep(Duration::from_millis(100));
                 }
                 if a.mapping().is_some() {
+                    if listed_plain {
+                        // the game would be listed twice, once under each address
+                        let _ = ask(format!("d=unlist^{}", port));
+                        listed_plain = false;
+                    }
                     body = format!("d=heartbeat^{}^{:x}", port, n);
                 }
+            }
+            if body.matches('^').count() == 1 {
+                listed_plain = true;
             }
             let mut wait = HEARTBEAT_EVERY;
             match ask(body) {
@@ -585,7 +600,13 @@ fn start_heartbeat(it: &mut Interp) {
                         None => format!("d=unlist^{}", port),
                     };
                     let _ = ask(unlist);
+                    if listed_plain {
+                        let _ = ask(format!("d=unlist^{}", port));
+                    }
                     return;
+                }
+                if wake2.load(Ordering::Relaxed) && waited > Duration::from_millis(500) {
+                    continue 'beats;
                 }
                 if agent.as_ref().map_or(false, |a| a.take_mapping_changed()) && waited > Duration::from_secs(1) {
                     continue 'beats; // the router gave the socket a new mapping: say so now
@@ -596,7 +617,7 @@ fn start_heartbeat(it: &mut Interp) {
         }
     });
     if let Ok(t) = thread {
-        st.browse.heartbeat = Some(Heartbeat { stop, thread: Some(t) });
+        st.browse.heartbeat = Some(Heartbeat { stop, wake, thread: Some(t) });
     }
 }
 

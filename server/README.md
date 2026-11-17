@@ -73,7 +73,10 @@ Hosting from the in-game menu works without port forwarding: the master brokers 
 * Not covered: two players behind the same router (the router would have to loop packets back); use the LAN list.
 
 ### Course high scores
-* `cscore^hash^courseName^playerId^score` -> `1^verified^yourBest^count^(score^name)*count` (score 0 / empty = just read the top 10).
+* `cscore^hash^courseName^playerId^score[^ms]` -> `1^verified^yourBest^count^(score^name)*count^yourBestMs^m^(ms^name)*m`
+  (score 0 / empty = just read the boards). `ms` is the time a round that hit every target took (1 s to 24 h, else `0^2`); the
+  fastest time per player is kept, independent of the score. In the game, points in Courses mode start at twice their usual value
+  and fall to the usual value over five minutes (`$Course::startMultiplier`, `endMultiplier`, `decaySeconds` in `ext/courses.cs`).
 * A course is identified by `hash`, a SHA-256 over the mission file and every terrain, interior, shape and script file it
   references (`coursehash.py`, same algorithm as the game's `getCourseHash`), so a modified copy is a different course with its
   own board. `courses_mode: strict` accepts scores only for courses on the verified list; `learn` adds a course the first time a
@@ -105,26 +108,26 @@ that player's page. It is plain HTML and one stylesheet: **no JavaScript**, a `C
 ## Administration page (`orbz_server/adminweb.py`)
 `https://<your server>/admin` manages players, maps, courses and messages from a browser (same actions as the `admin` command, plus
 an overview and an audit log). No JavaScript, same strict Content-Security-Policy as the public site.
-* **First visit.** While there is no administrator the page shows a setup form: user name, password (12+ characters), e-mail address.
-  Submitting it e-mails an 8-digit code to that address; the account is created only once the code is typed back, so a mistyped or
-  foreign address can never become the administrator's. Because a freshly deployed server is reachable by everyone, the form also asks
+* **First visit.** While there is no administrator the page shows a setup form: user name, e-mail address, password (12+ characters).
+  Submitting it creates the account and signs you in. Because a freshly deployed server is reachable by everyone, the form also asks
   for a **setup code** that the server writes to its log at start (`docker compose logs orbz | grep "setup code"`, or
   `python -m orbz_server --config my.json admin-web setup-code`). `admin_setup_code_required: false` gives the literal "first visitor
   sets it up" behaviour; only use that on a private network, or be the first visitor yourself.
-* **Every sign-in** is user name + password, then a one-time code e-mailed to the administrator's address. There is no way to skip the
-  second step and no "remember this device". Player accounts have no second step; only the admin page does.
-* Needs mail: `smtp_host` and `mail_from` (and `smtp_user` / `smtp_password`). Without them the setup page says so and nothing can be created.
-* Codes: 8 digits, valid `admin_otp_minutes` (10), five tries, single use, at most three e-mails per attempt (60 s apart), and mail volume is capped
-  per address (5/hour) and overall (12 per 4 hours). Only a keyed hash of a code is stored.
+* **Every sign-in** is user name + password. **There is no second factor** (an e-mailed-code version was built and removed on request; an
+  authenticator-app step can be added later). So the password is the whole defence: use a long, unique one, and if you always manage
+  the server from the same address(es), restrict `/admin` to them in the proxy (commented example in `deploy/Caddyfile`). Failed
+  sign-ins are throttled (8 per 15 min per client, 60 per hour overall), which also means a flood from many addresses can keep you out for
+  up to an hour; it cannot get anyone in faster.
+* Mail is optional: if `smtp_host` / `mail_from` are set, a password change sends a notice to the administrator's address. Nothing depends on it.
 * Sessions: `Secure; HttpOnly; SameSite=Strict` cookies for `/admin` only, 256-bit random tokens (hashed in the database), sign-out after
   `admin_idle_minutes` (30) without a request, `admin_session_hours` (8) in total, or a change of the client's network address. Every form carries
-  a CSRF token; a request whose `Origin` is not this site is refused (set `public_url` if a proxy changes the Host header).
-  Wrong passwords and codes are throttled per client (IPv6: per /64) and overall. Unknown user names cost the same time as wrong passwords.
+  a CSRF token; a request whose `Origin` is not this site is refused (set `public_url` if a proxy changes the Host header). The admin pages send `Referrer-Policy: same-origin` rather than the site's `no-referrer`, because browsers send `Origin: null` on form posts under `no-referrer`; a `null` origin is only accepted when the browser also says `Sec-Fetch-Site: same-origin`. A refused post logs the reason (`docker compose logs orbz | grep admin`).
+  Wrong passwords are throttled per client (IPv6: per /64) and overall. Unknown user names cost the same time as wrong passwords.
 * Pages: Overview, Players (search, disable/enable, sign out, delete after typing the name), Maps, Courses, Messages, Account (change password, sign out other
   sessions, audit log of sign-ins and every change).
-* Lost access (mailbox gone, mail broken): `python -m orbz_server --config my.json admin-web reset` removes the administrator on the server and the
+* Forgotten password: `python -m orbz_server --config my.json admin-web reset` removes the administrator on the server and the
   first-visit setup starts again (`admin-web status` shows who it is). Changing the e-mail address is done the same way.
-* Settings: `admin_enabled` (false removes the page; it also needs `web_enabled`), `admin_setup_code_required`, `admin_otp_minutes`,
+* Settings: `admin_enabled` (false removes the page; it also needs `web_enabled`), `admin_setup_code_required`,
   `admin_idle_minutes`, `admin_session_hours`, `admin_min_password`.
 * Tests: `tests/test_admin_web.py` (28: setup, code limits, resend, expiry, throttling, sessions, CSRF/Origin, actions, escaping, and a run through real TLS sockets).
   **Not verified:** delivery through a real mail server (the tests capture the message), and the page in real browsers (it is plain forms; nobody has looked at it
@@ -150,8 +153,23 @@ an overview and an audit log). No JavaScript, same strict Content-Security-Polic
   the `^`-separated protocol cannot carry them.
 * Login-failure limits count unknown names too (name guessing is limited per address).
 * Match results are accepted from any logged-in hosting account and the reporter is stored (`matches.reporter`). The server
-  still cannot know whether a host reports honestly: the sanity checks (map CRC, duration, distinct valid ids, retry
-  de-duplication, rate limits) are the same as before.
+  still cannot know whether a host reports honestly (it runs the game), so the checks only refuse the impossible: map CRC,
+  duration, distinct valid ids, retry de-duplication, rate limits, plus (new) the reporter must be one of the players
+  (`result_reporter_must_play`), 1..`max_rounds_per_match` rounds with at least `min_seconds_per_round` each, no negative
+  scores, no more targets than `max_targets_per_round` per round, and a score no higher than the most that many target hits can
+  pay (see below), no match in which nobody scored or hit anything, and a cap on how often the same group of players can be rated against each other
+  (`rated_matches_per_group_per_hour`). Refusals answer `0^6` (reporter not playing), `0^7` (implausible numbers) or `0^3`.
+* **Score ceilings.** A hit is worth at most target points + 25 per target already hit in the streak + 25 per 50 m of shot past
+  100 m + 150 for a second target in one shot, so `n` hits cannot exceed `n*(points+150+distance) + 25*n*(n-1)/2`
+  (`score_max_target_points`, `score_max_shot_distance`; the defaults leave room for Money Ball and any map). The streak term
+  grows with n squared, so no flat limit works: a perfect 100-target Courses round pays 542,500 points at the 2x start and a
+  200-target one over 1.5 million. Matches are checked against the target count in the posted result. Courses are checked
+  against the course's own target count, stored when an administrator runs `admin courses import` (existing courses get it
+  the next time they are imported), times `course_score_multiplier` (keep it equal to `$Course::startMultiplier`), plus the
+  bonus-target hits a round of that length allows; a course the server has not imported uses `course_assumed_targets`.
+  `tools/e2e/maxscore.py` measures perfect streaks with the game's own scoring code and checks the server's formula is not
+  below them (a unit test pins the same numbers). The Challenge cap `max_solo_score` is unchanged.
+* Matches that had Botz in them are never posted, and Botz have no account, so they cannot appear in any ranking.
 
 ## Known limits
 * The master and rank halves are tested end to end here (103 tests incl. real TLS sockets) and the client side is tested

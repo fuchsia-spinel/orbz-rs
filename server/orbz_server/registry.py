@@ -29,7 +29,7 @@ class Entry:
 
 
 class Registry:
-    def __init__(self, timeout=600.0, info_refresh=60.0, max_per_ip=8, max_per_owner=3, max_total=5000, game_types=None,
+    def __init__(self, timeout=600.0, info_refresh=5.0, max_per_ip=8, max_per_owner=3, max_total=5000, game_types=None,
                  info_retry=3.0, info_tries=3, min_heartbeat_gap=2.0, rng=None):
         self.timeout = timeout                  # forget a server this long after its last heartbeat
         self.info_refresh = info_refresh        # re-ask for details at most this often

@@ -17,7 +17,8 @@ services:
       ORBZ_PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
       ORBZ_SITE_NAME: ${SITE_NAME:-Orbz}
       ORBZ_COURSES_MODE: ${COURSES_MODE:-strict}
-      # mail (optional here; read on the first start only, later edit /data/orbz-server.json): password resets, admin codes
+      ORBZ_DOWNLOAD_URL: ${DOWNLOAD_URL:-}        # the homepage's "Download the port" link (first start only; later: orbz-admin config set web_download_url <url>)
+      # mail (optional here; read on the first start only, later edit /data/orbz-server.json): password resets, admin password-change notice
       ORBZ_SMTP_HOST: ${SMTP_HOST:-}
       ORBZ_SMTP_PORT: ${SMTP_PORT:-587}
       ORBZ_SMTP_USER: ${SMTP_USER:-}
