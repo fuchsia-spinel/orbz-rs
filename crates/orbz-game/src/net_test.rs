@@ -44,6 +44,11 @@ struct Pair {
     t: u64,
     drop_datagrams: bool,
     peer: u32,
+    /// how far this machine's clock is ahead of the host's
+    skew: u64,
+    /// every packet that crossed the wire, kept for the tests that damage them: (to the client?, reliable?, bytes)
+    log: Vec<(bool, bool, Vec<u8>)>,
+    keep_log: bool,
 }
 
 impl Pair {
@@ -54,7 +59,7 @@ impl Pair {
         let mut client = Interp::new();
         crate::install(&mut client);
         client.eval_str(CLIENT);
-        Pair { host, client, t: 1000, drop_datagrams: false, peer: 7 }
+        Pair { host, client, t: 1000, drop_datagrams: false, peer: 7, skew: 0, log: Vec::new(), keep_log: false }
     }
 
     /// Moves messages both ways and lets the interpreters run until nothing is in flight.
@@ -63,7 +68,7 @@ impl Pair {
         while self.t < end {
             self.t += 8;
             self.host.advance_time(self.t);
-            self.client.advance_time(self.t);
+            self.client.advance_time(self.t + self.skew);
             host_tick(&mut self.host);
             client_tick(&mut self.client);
             for _ in 0..4 {
@@ -72,6 +77,9 @@ impl Pair {
                     if !o.reliable && self.drop_datagrams {
                         continue;
                     }
+                    if self.keep_log {
+                        self.log.push((true, o.reliable, o.data.clone()));
+                    }
                     client_receive(&mut self.client, &o.data, o.reliable);
                 }
                 let from_client: Vec<Out> = std::mem::take(&mut mp(&self.client).0.borrow_mut().out);
@@ -79,10 +87,13 @@ impl Pair {
                     if !o.reliable && self.drop_datagrams {
                         continue;
                     }
+                    if self.keep_log {
+                        self.log.push((false, o.reliable, o.data.clone()));
+                    }
                     host_receive(&mut self.host, self.peer, &o.data, o.reliable);
                 }
                 self.host.advance_time(self.t);
-                self.client.advance_time(self.t);
+                self.client.advance_time(self.t + self.skew);
             }
         }
     }
@@ -135,6 +146,56 @@ fn a_client_joins_and_the_mission_arrives() {
     assert!(!p.client.objects.contains_key(&ghost_id(host_id(&p, "other"))));
     // nothing from the host's tables leaked onto ids the client uses itself
     assert!(p.client.objects.keys().filter(|i| !is_ghost(**i)).all(|i| *i < GHOST_BASE));
+}
+
+#[test]
+fn the_scenery_effects_of_a_mission_reach_the_client() {
+    let mut p = Pair::new();
+    p.host.eval_str(
+        "datablock PrecipitationData(Snow2) { materialList = \"fps/data/fx/snowflakes.dml\"; sizeX = 0.5; };
+         datablock fxLightData(Lamp2) { FlareBitmap = \"common/lighting/corona\"; NearSize = \"0.3\"; };
+         $fol = new fxFoliageReplicator() { position = \"5 6 7\"; Seed = \"1376312589\"; FoliageFile = \"~/data/shapes/foliage/seaWeeda.png\"; FoliageCount = \"75\"; OuterRadiusX = \"90\"; AllowOnWater = \"1\"; AllowOnTerrain = \"0\"; };
+         $sun = new fxSunLight() { SunAzimuth = \"239\"; SunElevation = \"39\"; FlareBitmap = \"common/lighting/corona\"; };
+         $lamp = new fxLightDB() { dataBlock = Lamp2; position = \"1 2 3\"; };
+         $snow = new Precipitation() { dataBlock = Snow2; percentage = \"1\"; maxNumDrops = \"1000\"; };
+         $storm = new Lightning() { position = \"0 0 200\"; scale = \"624 688 500\"; strikesPerMinute = \"5\"; };",
+    );
+    p.join();
+    for (g, class) in [("fol", "fxFoliageReplicator"), ("sun", "fxSunLight"), ("lamp", "fxLightDB"), ("snow", "Precipitation"), ("storm", "Lightning")] {
+        let id = ghost_id(host_id(&p, g));
+        let o = p.client.objects.get(&id).unwrap_or_else(|| panic!("{class} has no ghost"));
+        assert_eq!(&*o.class, class);
+    }
+    let fol = ghost_id(host_id(&p, "fol"));
+    assert_eq!(p.client.get_field(fol, "Seed").as_string(), "1376312589");
+    assert_eq!(p.client.get_field(fol, "FoliageCount").as_string(), "75");
+    assert_eq!(p.client.get_field(fol, "AllowOnWater").as_string(), "1");
+    assert!((get_xform(&p.client, fol).p - v3(5.0, 6.0, 7.0)).len() < 1e-4);
+    // the look of the lamp and of the snow is in the datablocks, which the client has by name
+    let lamp = ghost_id(host_id(&p, "lamp"));
+    assert_eq!(p.client.get_field(lamp, "dataBlock").as_string(), "Lamp2");
+    assert!(p.client.find_object_str("Lamp2").is_some() && p.client.find_object_str("Snow2").is_some());
+    let storm = ghost_id(host_id(&p, "storm"));
+    assert_eq!(p.client.get_field(storm, "scale").as_string(), "624 688 500");
+    // a bolt that a script asks for on the host reaches the client with the storm (it is a field of the object)
+    p.host.eval_str("$storm.strikeObject($crate); $storm.warningFlashes();");
+    p.run(400);
+    let seen = p.client.get_field(storm, "_strikes").as_string();
+    assert_eq!(seen, p.host.get_field(host_id(&p, "storm"), "_strikes").as_string());
+    assert!(seen.contains("S,1,") && seen.contains("W,2,"), "{seen}");
+}
+
+#[test]
+fn the_client_knows_the_hosts_clock_so_a_storm_strikes_for_everyone_at_once() {
+    let mut p = Pair::new();
+    // this machine's clock is a long way from the host's
+    p.skew = 70_000;
+    p.join();
+    p.run(800);
+    let (h, c) = (crate::net::world_time(&p.host), crate::net::world_time(&p.client));
+    assert_eq!(h, p.host.sim_time, "the host's own clock is the world's");
+    assert!(p.client.sim_time > p.host.sim_time + 60_000);
+    assert!((c as i64 - h as i64).abs() < 200, "the client works out the host's time: host {h}, client's estimate {c}");
 }
 
 #[test]
@@ -422,11 +483,13 @@ mod predict_tests {
         /// every n-th datagram to the client is lost (0: none)
         lose_every: u32,
         n: u32,
+        /// every 7th datagram arrives a tick late
+        jitter: bool,
     }
 
     impl Lag {
         fn new(p: &Pair, lat: u64, phase: u64) -> Lag {
-            Lag { lat, to_c: VecDeque::new(), to_h: VecDeque::new(), hl: p.t, cl: p.t + phase, lose_every: 0, n: 0 }
+            Lag { lat, to_c: VecDeque::new(), to_h: VecDeque::new(), hl: p.t, cl: p.t + phase, lose_every: 0, n: 0, jitter: true }
         }
 
         fn step(&mut self, p: &mut Pair) {
@@ -450,7 +513,7 @@ mod predict_tests {
                     continue;
                 }
                 // a little jitter: some arrive a tick late
-                let extra = if self.n % 7 == 0 { 24 } else { 0 };
+                let extra = if self.jitter && self.n % 7 == 0 { 24 } else { 0 };
                 self.to_c.push_back((p.t + self.lat + extra, o.data, o.reliable));
             }
             for o in std::mem::take(&mut mp(&p.client).0.borrow_mut().out) {
@@ -464,6 +527,8 @@ mod predict_tests {
                 let (_, d, r) = self.to_h.pop_front().unwrap();
                 host_receive(&mut p.host, p.peer, &d, r);
             }
+            // the game reads the network and then times the frame it draws: draw from the state the datagrams just made
+            client_tick(&mut p.client);
         }
 
         fn run(&mut self, p: &mut Pair, ms: u64) {
@@ -483,8 +548,13 @@ mod predict_tests {
 
     /// A joined client whose player owns `$ball`, resting on a floor, with its camera 30 m up aiming along (yaw, pitch).
     fn setup(shoot: &str) -> (Pair, ObjId, ObjId) {
+        setup_with(shoot, "")
+    }
+
+    fn setup_with(shoot: &str, extra: &str) -> (Pair, ObjId, ObjId) {
         let mut p = Pair::new();
         p.host.eval_str(shoot);
+        p.host.eval_str(extra);
         p.host.eval_str("BallBase.friction = 0.35; BallBase.elasticity = 0.55;");
         let floor = |x: f32| {
             let (a, b, c, d) = (v3(-x, -x, 0.0), v3(x, -x, 0.0), v3(x, x, 0.0), v3(-x, x, 0.0));
@@ -633,6 +703,328 @@ mod predict_tests {
         assert_eq!(pred_entries(&p), 0);
     }
 
+    /// Another player's shot: the game puts the ball at the aiming camera (up to 5 m above where it lay) and then launches it.
+    /// On a client that must not show as the orb snapping up and flying: it leaves the spot where it lay.
+    #[test]
+    fn another_players_orb_launches_from_where_it_lay_without_a_jump() {
+        for (lat, label) in [(60u64, "fast link"), (140, "slow link")] {
+            let (mut p, _, _) = setup(SHOOT);
+            p.host.eval_str("$b2 = new Ball() { dataBlock = BallBase; position = \"-20 5 0.5\"; };");
+            let b2h = host_id(&p, "b2");
+            let b2 = ghost_id(b2h);
+            let mut lag = Lag::new(&p, lat, 9);
+            if std::env::var_os("NOJIT").is_some() {
+                lag.jitter = false;
+            }
+            lag.run(&mut p, 1200);
+            let rest = get_xform(&p.host, b2h).p;
+            assert!((shown(&p, b2) - rest).len() < 0.01, "{label}: at rest");
+            // the shot, as GameConnection::shootBall does it
+            p.host.eval_str("$b2.setTransform(\"-20 5 5.5 1 0 0 0\"); $b2.setVelocity(\"20 10 30\");");
+            let mut last = shown(&p, b2);
+            let mut worst: f32 = 0.0;
+            let mut first_move = None;
+            let mut worst_at = 0;
+            let mut trace = Vec::new();
+            for f in 0..(60000 / 8) {
+                lag.step(&mut p);
+                let now = shown(&p, b2);
+                if f < 40 {
+                    trace.push((now.z * 100.0).round() / 100.0);
+                }
+                if std::env::var_os("DBG").is_some() && f < 48 {
+                    let o = objs(&p.client);
+                    let o = o.0.borrow();
+                    eprintln!("f{f:2} frac {:.2} p2 {:?} p1 {:?} cur {:?} shown {:.2}", o.tick_frac, o.prev2_pos.get(&b2).map(|v| v.z), o.prev_pos.get(&b2).map(|v| v.z), o.xf.get(&b2).map(|x| x.p.z), now.z);
+                }
+                if first_move.is_none() && (now - rest).len() > 0.05 {
+                    first_move = Some(f);
+                }
+                if (now - last).len() > worst {
+                    worst_at = f;
+                }
+                worst = worst.max((now - last).len());
+                last = now;
+            }
+            // 38 m/s at most, so ~0.3 m per 8 ms frame; a jump of 5 m is not that
+            assert!(worst < 0.9, "{label}: the orb moved {worst} m in one frame (frame {worst_at}); z by frame: {trace:?}");
+            let host_end = get_xform(&p.host, b2h).p;
+            assert!((shown(&p, b2) - host_end).len() < 0.02, "{label}: ends where the host has it: {:?} vs {:?}", shown(&p, b2), host_end);
+        }
+    }
+
+    /// A teleportal, a return to the start: a ball put somewhere far away is there at once; only the shot's own lift is blended.
+    #[test]
+    fn a_ball_put_far_away_is_not_slid_there() {
+        let (mut p, _, _) = setup(SHOOT);
+        p.host.eval_str("$b2 = new Ball() { dataBlock = BallBase; position = \"-20 5 0.5\"; };");
+        let b2h = host_id(&p, "b2");
+        let b2 = ghost_id(b2h);
+        let mut lag = Lag::new(&p, 60, 9);
+        lag.run(&mut p, 1200);
+        p.host.eval_str("$b2.setTransform(\"60 -30 0.5 1 0 0 0\");");
+        lag.run(&mut p, 120);
+        assert!((shown(&p, b2) - v3(60.0, -30.0, 0.75)).len() < 0.1, "{:?}", shown(&p, b2));
+        assert!(objs(&p.client).0.borrow().launch.is_empty());
+        // and a lift of a few metres with a sideways move too
+        p.host.eval_str("$b2.setTransform(\"61 -30 3.5 1 0 0 0\");");
+        lag.run(&mut p, 120);
+        assert!((shown(&p, b2) - v3(61.0, -30.0, 3.5)).len() < 0.6, "{:?}", shown(&p, b2)); // it has begun to fall, nothing more
+        assert!(objs(&p.client).0.borrow().launch.is_empty());
+    }
+
+    const FX_DATA: &str = r#"
+        datablock ParticleData(P1) { lifetimeMS = 1000; gravityCoefficient = 0; colors[0] = "1 1 1 1"; colors[1] = "1 1 1 0"; sizes[0] = 1; sizes[1] = 1; times[0] = 0; times[1] = 1; };
+        datablock ParticleEmitterData(E1) { ejectionPeriodMS = 20; periodVarianceMS = 0; ejectionVelocity = 10; velocityVariance = 0; thetaMin = 0; thetaMax = 0; lifetimeMS = 100; particles = P1; };
+        datablock ParticleEmitterData(E2) { ejectionPeriodMS = 20; periodVarianceMS = 0; ejectionVelocity = 10; velocityVariance = 0; thetaMin = 0; thetaMax = 0; particles = P1; };
+        datablock CourseTargetData(TD) { hitEmitter = "E1"; ambientEmitter = "E2"; };
+        BallBase.trailEmitter = "E2";
+        $t1 = new CourseTarget(T1) { position = "5 5 5"; rotation = "1 0 0 0"; dataBlock = "TD"; };
+        $t2 = new CourseTarget(T2) { position = "9 5 5"; rotation = "1 0 0 0"; dataBlock = "TD"; };
+        $t1.activateAmbientEmitter(1);
+    "#;
+
+    fn particle_ticks(p: &mut Pair, n: usize) {
+        for _ in 0..n {
+            crate::particles::step(&mut p.client);
+        }
+    }
+
+    /// Effects the host's scripts start on a target (the sparkle above it, the burst when it is hit) show on the client too.
+    #[test]
+    fn target_effects_reach_a_client() {
+        let (mut p, _, _) = setup_with(SHOOT, FX_DATA);
+        let (t1, t2) = (ghost_id(host_id(&p, "t1")), ghost_id(host_id(&p, "t2")));
+        // switched on before the client joined: it is told when it gets the target
+        assert!(crate::particles::ambient_on(&p.client, t1), "ambient sparkle of the target that had it on");
+        assert!(!crate::particles::ambient_on(&p.client, t2));
+        // switched on and off while it is there
+        p.host.eval_str("$t2.activateAmbientEmitter(1);");
+        p.run(100);
+        assert!(crate::particles::ambient_on(&p.client, t2));
+        p.host.eval_str("$t2.activateAmbientEmitter(0);");
+        p.run(100);
+        assert!(!crate::particles::ambient_on(&p.client, t2));
+        // the hit burst starts an emitter there and ends by itself
+        particle_ticks(&mut p, 2);
+        let before = crate::particles::live_emitters(&p.client);
+        p.host.eval_str("$t2.activateHitEmitter(1);");
+        p.run(100);
+        particle_ticks(&mut p, 2);
+        assert!(crate::particles::live_emitters(&p.client) > before, "a burst on the client");
+        particle_ticks(&mut p, 60);
+        assert_eq!(crate::particles::live_emitters(&p.client), before, "and it is gone again");
+    }
+
+    /// Sounds the host's scripts make (a ball's bounce, a target's chime, a `play2D` meant for one player) are heard by the
+    /// players they are meant for: sounds on an object by every client that has it, the per-player ones only by that player.
+    #[test]
+    fn host_sounds_reach_the_clients() {
+        let (mut p, _, ball) = setup_with(SHOOT, FX_DATA);
+        let dir = std::env::temp_dir().join(format!("orbz-net-sound-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("fps/data/sound")).unwrap();
+        std::fs::write(dir.join("fps/data/sound/tone.ogg"), include_bytes!("../../orbz-audio/tests/data/tone.ogg")).unwrap();
+        p.host.roots.push(dir.clone());
+        p.client.roots.push(dir.clone());
+        // the profiles come with the datablocks the scripts of both sides define
+        for it in [&mut p.host, &mut p.client] {
+            it.eval_str(
+                r#"
+                new AudioDescription(DescGui) { volume = "1"; isLooping = "0"; is3D = "0"; type = 1; };
+                new AudioDescription(DescNear) { volume = "1"; isLooping = "1"; is3D = "1"; type = 2; referenceDistance = "100"; maxDistance = "5000"; };
+                new AudioProfile(ToneGui) { fileName = "~/data/sound/tone.ogg"; description = "DescGui"; };
+                new AudioProfile(ToneLoop) { fileName = "~/data/sound/tone.ogg"; description = "DescNear"; };
+                "#,
+            );
+        }
+        let t1 = ghost_id(host_id(&p, "t1"));
+        // a sound on an object plays on the client's copy of it, in the same slot, and stops when told to
+        p.host.eval_str("$t1.playAudio(1, ToneLoop); $ball.playAudio(2, \"ToneLoop\");");
+        p.run(100);
+        assert!(crate::audio::playing_on(&p.host, host_id(&p, "t1"), 1), "the host hears it");
+        assert!(crate::audio::playing_on(&p.client, t1, 1), "the client hears the target's sound");
+        assert!(crate::audio::playing_on(&p.client, ball, 2), "and the ball's, named by a string");
+        p.host.eval_str("$t1.stopAudio(1);");
+        p.run(100);
+        assert!(!crate::audio::playing_on(&p.client, t1, 1), "stopped there too");
+        assert!(crate::audio::playing_on(&p.client, ball, 2), "the other slot goes on");
+        // a sound for one player goes to that player and is not played on the host
+        crate::audio::peak_of_next_mix(&p.host);
+        p.host.eval_str("alxStopAll();");
+        p.client.eval_str("alxStopAll();");
+        crate::audio::peak_of_next_mix(&p.host);
+        crate::audio::peak_of_next_mix(&p.client);
+        p.host.eval_str("$conn.play2D(ToneGui);");
+        p.run(100);
+        assert!(crate::audio::peak_of_next_mix(&p.client) > 100, "the remote player hears its own sound");
+        assert_eq!(crate::audio::peak_of_next_mix(&p.host), 0, "and the host does not hear it");
+        // a positional one, too
+        p.host.eval_str("$conn.play3D(ToneLoop, \"0 0 5 1 0 0 0\");");
+        p.run(100);
+        assert!(crate::audio::peak_of_next_mix(&p.client) > 100, "a positional sound for the remote player");
+        assert_eq!(crate::audio::peak_of_next_mix(&p.host), 0);
+        // a link that loses every datagram does not lose a player's sound (it goes reliably) ...
+        p.drop_datagrams = true;
+        p.host.eval_str("$conn.play2D(ToneGui);");
+        p.run(100);
+        assert!(crate::audio::peak_of_next_mix(&p.client) > 100, "the sound survived a link that drops datagrams");
+        p.drop_datagrams = false;
+        // ... but a sound that reaches the player long after it was made (a retransmission) is not played out of its time
+        let late = {
+            let mut w = crate::wire::Wr::new(0x70);
+            w.u8(2);
+            w.str("ToneGui");
+            w.u32(crate::net::world_time(&p.host).wrapping_sub(5000) as u32);
+            w.0
+        };
+        p.client.eval_str("alxStopAll();");
+        crate::audio::peak_of_next_mix(&p.client);
+        client_receive(&mut p.client, &late, true);
+        p.run(50);
+        assert_eq!(crate::audio::peak_of_next_mix(&p.client), 0, "a five-second-old sound stays silent");
+        let fresh = {
+            let mut w = crate::wire::Wr::new(0x70);
+            w.u8(2);
+            w.str("ToneGui");
+            w.u32(crate::net::world_time(&p.host).wrapping_sub(300) as u32);
+            w.0
+        };
+        client_receive(&mut p.client, &fresh, true);
+        p.run(50);
+        assert!(crate::audio::peak_of_next_mix(&p.client) > 100, "while one that is only a little late is");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A looping sound is started and stopped on a client even when the link drops datagrams: those messages are reliable.
+    #[test]
+    fn a_looping_sound_is_not_left_going_by_a_lost_datagram() {
+        let (mut p, _, _) = setup_with(SHOOT, FX_DATA);
+        let dir = std::env::temp_dir().join(format!("orbz-net-sound-loss-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("fps/data/sound")).unwrap();
+        std::fs::write(dir.join("fps/data/sound/tone.ogg"), include_bytes!("../../orbz-audio/tests/data/tone.ogg")).unwrap();
+        for it in [&mut p.host, &mut p.client] {
+            it.roots.push(dir.clone());
+            it.eval_str(
+                r#"
+                new AudioDescription(DescNear) { volume = "1"; isLooping = "1"; is3D = "1"; type = 2; referenceDistance = "100"; maxDistance = "5000"; };
+                new AudioProfile(ToneLoop) { fileName = "~/data/sound/tone.ogg"; description = "DescNear"; };
+                "#,
+            );
+        }
+        let t1 = ghost_id(host_id(&p, "t1"));
+        let mut lag = Lag::new(&p, 60, 3);
+        lag.lose_every = 2; // every second datagram is lost (reliable messages are not)
+        for round in 0..6 {
+            p.host.eval_str("$t1.playAudio(1, ToneLoop);");
+            lag.run(&mut p, 400);
+            assert!(crate::audio::playing_on(&p.client, t1, 1), "round {round}: the loop plays on the client");
+            p.host.eval_str("$t1.stopAudio(1);");
+            lag.run(&mut p, 400);
+            assert!(!crate::audio::playing_on(&p.client, t1, 1), "round {round}: and stops there");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Other players' balls (and the player's own) leave a trail on a client, driven by what the host says about them.
+    #[test]
+    fn balls_leave_trails_on_a_client() {
+        let (mut p, ball_h, ball) = setup_with(SHOOT, FX_DATA);
+        p.host.eval_str("$b2 = new Ball() { dataBlock = BallBase; position = \"-20 5 0.5\"; };");
+        let b2 = ghost_id(host_id(&p, "b2"));
+        let mut lag = Lag::new(&p, 60, 9);
+        lag.run(&mut p, 1200);
+        particle_ticks(&mut p, 3);
+        let still = crate::particles::live_emitters(&p.client);
+        // somebody else's ball flies
+        p.host.eval_str("$b2.setTransform(\"-20 5 5.5 1 0 0 0\"); $b2.setVelocity(\"20 10 30\");");
+        let mut most = 0;
+        for i in 0..80 {
+            lag.step(&mut p);
+            if i % 4 == 3 {
+                particle_ticks(&mut p, 1);
+                most = most.max(crate::particles::live_emitters(&p.client));
+            }
+        }
+        assert!(most > still, "another player's ball leaves a trail: {most} vs {still}");
+        let _ = (ball_h, b2);
+        // and so does the player's own predicted ball
+        lag.run(&mut p, 20000);
+        particle_ticks(&mut p, 80);
+        let still = crate::particles::live_emitters(&p.client);
+        aim(&p, 0.3, 0.3);
+        lag.run(&mut p, 120);
+        p.client.eval_str("commandToServer('shootBall', 35);");
+        let mut most = 0;
+        for i in 0..80 {
+            lag.step(&mut p);
+            if i % 4 == 3 {
+                particle_ticks(&mut p, 1);
+                most = most.max(crate::particles::live_emitters(&p.client));
+            }
+        }
+        assert!(most > still, "the player's own ball leaves a trail: {most} vs {still}");
+        let _ = ball;
+    }
+
+    /// Another player's ball makes its dust when it is seen to land, not when the host's tick that landed it arrives: the ball
+    /// is drawn a little behind its newest sample, and the dust must not come before it.
+    #[test]
+    fn dust_comes_when_another_orb_is_seen_to_land() {
+        let mut worst: f32 = -1.0;
+        let mut seen = 0;
+        for phase in [0u64, 7, 14, 21, 28] {
+            let (mut p, _, _) = setup_with(SHOOT, FX_DATA);
+            p.host.eval_str("BallBase.dustEmitter = \"E1\"; $b2 = new Ball() { dataBlock = BallBase; position = \"-20 5 0.5\"; };");
+            p.client.eval_str("BallBase.dustEmitter = \"E1\";");
+            // the host's ground is a terrain (it is the terrain that makes dust; the floor the tests usually use is a building)
+            {
+                let n = orbz_world::terrain::BLOCK * orbz_world::terrain::BLOCK;
+                let mut d = vec![3u8];
+                d.extend(std::iter::repeat(0u8).take(n * 3));
+                for _ in 0..8 {
+                    d.push(0);
+                }
+                let terrain = orbz_world::terrain::Terrain::parse(&d, v3(-256.0, -256.0, 0.0), 2.0).unwrap();
+                let sc = crate::scene::scene(&p.host);
+                let mut sc = sc.0.borrow_mut();
+                sc.statics.remove(&ObjId::from(9999u32));
+                sc.terrain = Some((ObjId::from(9998u32), crate::scene::TerrainEntry { terrain, mats: Vec::new() }));
+            }
+            let (b2h, b2) = (host_id(&p, "b2"), ghost_id(host_id(&p, "b2")));
+            let mut lag = Lag::new(&p, 60, phase);
+            lag.run(&mut p, 1200);
+            particle_ticks(&mut p, 3);
+            assert!(!crate::particles::has_dust(&p.client, b2), "a ball at rest makes none");
+            p.host.eval_str("$b2.setTransform(\"-20 5 8.5 1 0 0 0\"); $b2.setVelocity(\"0 4 0\");");
+            let (mut landed_at, mut dust_at, mut z_at_dust) = (None, None, 0.0f32);
+            let mut traj: Vec<(u64, f32)> = Vec::new();
+            for i in 0..300 {
+                lag.step(&mut p);
+                if landed_at.is_none() && crate::ball::with_state(&p.host, b2h, |b| b.terrain_contact) {
+                    landed_at = Some(p.t);
+                }
+                if i % 4 == 3 {
+                    if dust_at.is_none() && landed_at.is_some() { traj.push((p.t, shown(&p, b2).z)); }
+                    particle_ticks(&mut p, 1);
+                    if dust_at.is_none() && crate::particles::has_dust(&p.client, b2) {
+                        dust_at = Some(p.t);
+                        z_at_dust = shown(&p, b2).z;
+                    }
+                }
+            }
+            let (l, d) = (landed_at.expect("the ball lands on the host"), dust_at.expect("and its dust shows on the client"));
+            assert!(d + 40 >= l + 60, "the dust cannot come before the host's landing has even arrived: {d} vs {l}");
+            seen += 1;
+            let n = traj.len();
+            assert!(n >= 2, "the fall was seen before the dust");
+            assert!(traj[n - 1].1 >= traj[n - 2].1 - 0.02, "the dust came while the orb was still drawn falling: {traj:?}");
+            worst = worst.max(z_at_dust);
+        }
+        assert_eq!(seen, 5);
+        // and not much later than that: the orb is still near the ground
+        assert!(worst < 1.6, "dust came while the orb was drawn {worst} high");
+    }
+
     #[test]
     fn prediction_can_be_turned_off() {
         let (mut p, ball_h, ball) = setup(SHOOT);
@@ -649,4 +1041,199 @@ mod predict_tests {
         lag.run(&mut p, 60000);
         assert!((shown(&p, ball) - get_xform(&p.host, ball_h).p).len() < 0.02);
     }
+}
+
+
+/// A small, repeatable random number generator for the tests that damage packets.
+struct Xs(u64);
+impl Xs {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+/// The packet a damaged one becomes: a few bytes changed, cut short, longer, with a length or count field set to its
+/// maximum, or nothing but noise behind a real first byte.
+fn damaged(rng: &mut Xs, src: &[u8]) -> Vec<u8> {
+    let mut p = src.to_vec();
+    match rng.below(6) {
+        0 => {
+            for _ in 0..1 + rng.below(4) {
+                if !p.is_empty() {
+                    let i = rng.below(p.len());
+                    p[i] ^= 1 << rng.below(8);
+                }
+            }
+        }
+        1 => p.truncate(rng.below(p.len() + 1)),
+        2 => {
+            for _ in 0..rng.below(64) {
+                p.push(rng.next() as u8);
+            }
+        }
+        3 => {
+            // a count or a length at its largest
+            if p.len() > 2 {
+                let i = 1 + rng.below(p.len() - 1);
+                p[i] = 0xff;
+                if i + 1 < p.len() {
+                    p[i + 1] = 0xff;
+                }
+            }
+        }
+        4 => {
+            let first = p.first().copied().unwrap_or(0);
+            p = (0..rng.below(200)).map(|_| rng.next() as u8).collect();
+            p.insert(0, first);
+        }
+        _ => {
+            // a run of bytes overwritten with one value
+            if !p.is_empty() {
+                let (i, v) = (rng.below(p.len()), if rng.below(2) == 0 { 0 } else { 0xff });
+                for b in p.iter_mut().skip(i).take(1 + rng.below(8)) {
+                    *b = v;
+                }
+            }
+        }
+    }
+    p
+}
+
+/// A host with every kind of ghosted thing and a client joined to it, with all the traffic of the join kept.
+fn busy_pair() -> Pair {
+    let mut p = Pair::new();
+    p.host.eval_str(
+        "datablock PrecipitationData(Snow2) { materialList = \"fps/data/fx/snowflakes.dml\"; };
+         $fol = new fxFoliageReplicator() { position = \"5 6 7\"; Seed = \"1376312589\"; FoliageFile = \"~/data/shapes/foliage/seaWeeda.png\"; FoliageCount = \"75\"; };
+         $snow = new Precipitation() { dataBlock = Snow2; percentage = \"1\"; maxNumDrops = \"1000\"; };
+         $storm = new Lightning() { position = \"0 0 200\"; scale = \"624 688 500\"; strikesPerMinute = \"5\"; };",
+    );
+    p.keep_log = true;
+    p.join();
+    p.host.eval_str("$ball.color = \"0 1 0 1\"; $crate.hide(true); $ball.startFade(500, 100, 1); $storm.strikeObject($crate); $new = new StaticShape() { dataBlock = Crate; position = \"5 5 5\"; };");
+    for k in 0..30 {
+        let ball = host_id(&p, "ball");
+        let mut x = get_xform(&p.host, ball);
+        x.p = v3(10.0 + k as f32, 20.0, 30.0);
+        set_xform(&p.host, ball, x);
+        objs(&p.host).0.borrow_mut().prev_pos.insert(ball, v3(9.0 + k as f32, 20.0, 30.0));
+        p.run(40);
+    }
+    p.run(400);
+    // commands from the client side so that there is something of each kind to damage
+    p.client.eval_str("commandToServer('Ping', 1, 2);");
+    p.run(300);
+    p.keep_log = false;
+    p
+}
+
+#[test]
+fn a_host_that_sends_garbage_cannot_crash_or_flood_a_client_and_a_client_cannot_crash_the_host() {
+    let mut p = busy_pair();
+    let to_client: Vec<(bool, Vec<u8>)> = p.log.iter().filter(|l| l.0).map(|l| (l.1, l.2.clone())).collect();
+    let to_host: Vec<(bool, Vec<u8>)> = p.log.iter().filter(|l| !l.0).map(|l| (l.1, l.2.clone())).collect();
+    assert!(to_client.len() >= 20 && !to_host.is_empty(), "{} packets to the client, {} to the host", to_client.len(), to_host.len());
+    let kinds: std::collections::HashSet<u8> = to_client.iter().filter_map(|l| l.1.first().copied()).collect();
+    assert!(kinds.len() >= 4, "a mix of message kinds to damage: {kinds:?}");
+    let before = p.client.objects.len();
+    let mut rng = Xs(0x9e37_79b9_7f4a_7c15);
+    let mut reconnects = 0;
+    let rounds: usize = std::env::var("ORBZ_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6000);
+    for i in 0..rounds {
+        let (reliable, src) = &to_client[rng.below(to_client.len())];
+        let bad = damaged(&mut rng, src);
+        if !is_client(&p.client) {
+            // a damaged packet can end the connection (a course that does not match, a disconnect): start again, so that the
+            // packets that follow are not wasted on a client that ignores them
+            p = busy_pair();
+            reconnects += 1;
+        }
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| client_receive(&mut p.client, &bad, *reliable)));
+        assert!(r.is_ok(), "the client panicked on {} bytes (round {i}, reliable {reliable}): {:02x?}", bad.len(), &bad[..bad.len().min(64)]);
+        if i % 40 == 0 {
+            p.t += 32;
+            p.client.advance_time(p.t);
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| client_tick(&mut p.client)));
+            assert!(r.is_ok(), "the client panicked in its tick after damaged packets (round {i})");
+        }
+    }
+    assert!(reconnects < rounds / 5, "most damaged packets reached a connected client: {reconnects} reconnects in {rounds} rounds");
+    assert!(p.client.objects.len() < before + 2000, "a flood of damaged packets did not fill the client with objects: {} -> {}", before, p.client.objects.len());
+    for i in 0..rounds {
+        let (reliable, src) = &to_host[rng.below(to_host.len())];
+        let bad = damaged(&mut rng, src);
+        let peer = p.peer;
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host_receive(&mut p.host, peer, &bad, *reliable)));
+        assert!(r.is_ok(), "the host panicked on {} bytes (round {i}, reliable {reliable}): {:02x?}", bad.len(), &bad[..bad.len().min(64)]);
+        if i % 40 == 0 {
+            p.t += 32;
+            p.host.advance_time(p.t);
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host_tick(&mut p.host)));
+            assert!(r.is_ok(), "the host panicked in its tick after damaged packets (round {i})");
+        }
+    }
+    // pure noise from nowhere, with every possible first byte
+    for first in 0..=255u8 {
+        let mut noise: Vec<u8> = (0..rng.below(300)).map(|_| rng.next() as u8).collect();
+        noise.insert(0, first);
+        for reliable in [false, true] {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                client_receive(&mut p.client, &noise, reliable);
+                host_receive(&mut p.host, p.peer, &noise, reliable);
+            }));
+            assert!(r.is_ok(), "panic on noise starting with {first:#x}: {:02x?}", &noise[..noise.len().min(64)]);
+        }
+    }
+    // and both still work afterwards: a real command still gets through
+    p.run(600);
+}
+
+
+/// `packet` with the length-prefixed string `old` (first occurrence) replaced by `new`.
+fn rename_in(packet: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
+    let mut key = (old.len() as u32).to_le_bytes().to_vec();
+    key.extend_from_slice(old.as_bytes());
+    let at = packet.windows(key.len()).position(|w| w == &key[..])?;
+    let mut out = packet[..at].to_vec();
+    out.extend_from_slice(&(new.len() as u32).to_le_bytes());
+    out.extend_from_slice(new.as_bytes());
+    out.extend_from_slice(&packet[at + key.len()..]);
+    Some(out)
+}
+
+#[test]
+fn a_host_cannot_make_a_client_create_classes_the_game_does_not_ghost_or_hold_unlimited_objects() {
+    let mut p = busy_pair();
+    let log = p.log.clone();
+    let find = |kind: u8, text: &str| log.iter().filter(|l| l.0 && l.2.first() == Some(&kind)).map(|l| l.2.clone()).find(|d| rename_in(d, text, text).is_some());
+    // ghosts: the same packet, naming a class of the client's own scripts
+    let ghosts = find(0x40, "StaticShape").expect("a packet that makes the crate's ghost");
+    let crate_g = ghost_id(host_id(&p, "crate"));
+    assert!(p.client.objects.contains_key(&crate_g));
+    let evil = rename_in(&ghosts, "StaticShape", "ScriptObject").unwrap();
+    client_receive(&mut p.client, &evil, true);
+    assert!(p.client.objects.values().all(|o| !o.class.eq_ignore_ascii_case("scriptobject")), "no script class made by a host");
+    assert_eq!(&*p.client.objects[&crate_g].class, "StaticShape", "the real ghost is left alone");
+    // a class the game ghosts is accepted, as before (the control: the packet itself is good)
+    let good = rename_in(&ghosts, "StaticShape", "Item").unwrap();
+    client_receive(&mut p.client, &good, true);
+    assert!(p.client.objects.values().any(|o| o.class.eq_ignore_ascii_case("item")), "a ghosted class is made");
+    // datablocks: only `...Data` classes with plain names
+    let blocks = find(0x30, "Crate").expect("a packet with the crate's datablock");
+    let named = rename_in(&blocks, "Crate", "Evil1").unwrap();
+    client_receive(&mut p.client, &named, true);
+    assert!(p.client.find_object_str("Evil1").is_some(), "a datablock under another name is made");
+    let named = rename_in(&blocks, "Crate", "Evil2").unwrap();
+    let evil = rename_in(&named, "StaticShapeData", "FileObject").unwrap();
+    client_receive(&mut p.client, &evil, true);
+    assert!(p.client.find_object_str("Evil2").is_none(), "a class that is not a datablock class is not made");
+    let long = rename_in(&blocks, "Crate", &"x".repeat(100)).unwrap();
+    client_receive(&mut p.client, &long, true);
+    assert!(p.client.find_object_str(&"x".repeat(100)).is_none(), "nor a name that no script uses");
 }

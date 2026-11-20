@@ -49,6 +49,23 @@ class Config:
     max_players_per_match: int = 32
     # plausibility limits on posted match results (the server cannot replay a match, so these only catch the impossible)
     result_reporter_must_play: bool = True   # the account posting a result must be one of the players in it
+    result_players_must_have_joined: bool = True   # every other player in a result must have been brokered into the reporter's game
+    join_valid_seconds: int = 86400    # ... within this long (a lobby can wait, and a hosted game can run for hours)
+    # the players of a game tell the server what scores they saw (`witness`), and the server compares them with what the host posted
+    witness_window_seconds: int = 120          # a report and a result belong together when they are this close in time (both come as the match ends)
+    witness_per_account_per_min: int = 6
+    witness_void_min_disagreeing: int = 2      # a match is taken back by itself when this many players, and more than agree, saw other scores
+    # ... counting only players who report from different addresses (and not the host's), so that one person with two accounts is one voice
+    witness_strike_limit: int = 2              # a player whose disagreement an administrator overturned this often ...
+    witness_strike_days: int = 30              # ... in this many days no longer counts towards taking a match back
+    # What one game host can do for an account's rating (its own or a friend's) in a day: when a match would take an account above
+    # this many points gained through that host's games within 24 hours, the match is recorded but moves no ratings. 0 = no limit.
+    rating_gain_cap_per_host_per_day: float = 320.0
+    host_flag_days: int = 7                    # hosts to look at: in this many days ...
+    host_flag_min_matches: int = 5
+    host_flag_win_percent: int = 90            # ... they won at least this share of their own matches, or ...
+    host_flag_disputed: int = 2                # ... had this many disputed ones, or ...
+    host_flag_unrated: int = 2                 # ... hit the daily rating cap this many times
     max_rounds_per_match: int = 100
     min_seconds_per_round: int = 5
     max_targets_per_round: int = 500
@@ -83,7 +100,7 @@ class Config:
     udp_bind_host: str = "0.0.0.0"
     udp_port: int = 28002              # source of the details requests; game servers answer here
     game_types: List[str] = field(default_factory=lambda: ["Orbz"])
-    master_timeout: float = 600.0
+    master_timeout: float = 300.0
     max_servers_per_account: int = 3
     max_servers_per_ip: int = 8
     list_per_account_per_min: int = 30

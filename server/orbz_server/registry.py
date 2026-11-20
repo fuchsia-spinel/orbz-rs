@@ -182,6 +182,14 @@ class Registry:
             e.rtt_ms = max(0, min(9999, int((now - e.ping_sent) * 1000)))
         else:
             e.extra.update(data)
+            # One game is one host key (the host's long-term key for encrypted game connections). A host that listed itself
+            # before under another address (a restarted game gets a new router mapping; a crashed one never sent `unlist`)
+            # must not stay listed beside the new entry until it times out: the newest verified entry wins.
+            hk = data.get("host_key")
+            if hk:
+                for a, o in list(self.entries.items()):
+                    if a != addr and o.owner == e.owner and o.extra.get("host_key") == hk:
+                        del self.entries[a]
         return True
 
     def query(self, q):

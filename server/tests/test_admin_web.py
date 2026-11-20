@@ -346,7 +346,7 @@ class SignIn(Base):
 
     def test_anonymous_requests_reach_nothing(self):
         c = Client(self)
-        for p in ("/admin/players", "/admin/maps", "/admin/courses", "/admin/messages", "/admin/account", "/admin/player/1"):
+        for p in ("/admin/players", "/admin/matches", "/admin/maps", "/admin/courses", "/admin/messages", "/admin/account", "/admin/player/1"):
             self.assertEqual(c.get(p)[0], 303, p)
         pid = self.player("victim")
         c.get("/admin")
@@ -383,6 +383,83 @@ class Manage(Base):
         self.assertNotIn("<script>", self.c.get("/admin/player/%d" % evil)[2])
         self.assertEqual(self.c.get("/admin/player/99999")[0], 404)
         self.assertIn("Players", self.c.get("/admin")[2])
+
+    def _match(self, host, guest, hscore, gscore, htargets=10, gtargets=10, delta=16.0, joined=True):
+        self.db.x("INSERT INTO matches (ts, crc, platform, duration, rounds, players, sig, ip, reporter) VALUES (?,?,?,?,?,?,?,?,?)",
+                  (T0, "123", "windows", 300, 3, 2, "s%d" % hscore, "1.1.1.1", host))
+        mid = self.db.scalar("SELECT MAX(id) FROM matches")
+        for pid, sc, tg, d in ((host, hscore, htargets, delta), (guest, gscore, gtargets, -delta)):
+            self.db.x("INSERT INTO match_players (match_id, player_id, ts, score, targets, win, rating_delta) VALUES (?,?,?,?,?,?,?)",
+                      (mid, pid, T0, sc, tg, 1 if d > 0 else 0, d))
+            self.db.x("UPDATE players SET rating = rating + ? WHERE id = ?", (d, pid))
+        if joined:
+            self.app.rank.note_join(host, guest, T0)
+        return mid
+
+    def test_matches_show_what_the_players_said_they_saw(self):
+        a, b = self.player("alice"), self.player("bob")
+        m1 = self._match(a, b, 900, 700)
+        self.db.x("INSERT INTO verdicts (match_id, player, ok) VALUES (?,?,1)", (m1, b))
+        self.assertIn("confirmed by 1 player", self.c.get("/admin/matches")[2])
+        self.db.x("DELETE FROM verdicts")
+        self.db.x("INSERT INTO verdicts (match_id, player, ok) VALUES (?,?,0)", (m1, b))
+        self.assertIn("disputed: 1 of 1 players saw other scores", self.c.get("/admin/matches")[2])
+
+    def test_a_voided_match_can_be_restored_and_hosts_worth_a_look_are_listed(self):
+        a, b = self.player("alice"), self.player("bob")
+        m = self._match(a, b, 900, 700)
+        rated = {n: self.db.scalar("SELECT rating FROM players WHERE name = ?", (n,)) for n in ("alice", "bob")}
+        self.c.post("/admin/matches/%d/void" % m, {"page": "1"})
+        body = self.c.get("/admin/matches")[2]
+        self.assertIn("/admin/matches/%d/restore" % m, body)
+        self.c.post("/admin/matches/%d/restore" % m, {"page": "1"})
+        self.assertIn("done", self.c.last[1]["Location"])
+        self.assertEqual({n: self.db.scalar("SELECT rating FROM players WHERE name = ?", (n,)) for n in ("alice", "bob")}, rated)
+        body = self.c.get("/admin/matches")[2]
+        self.assertIn("looked at by an administrator and kept", body)
+        self.assertNotIn("/admin/matches/%d/restore" % m, body)
+        self.c.post("/admin/matches/%d/restore" % m, {"page": "1"})
+        self.assertIn("bad", self.c.last[1]["Location"], "nothing to restore")
+        # hosts that win everything are listed (the host of the first match, alice, won five times)
+        for k in range(4):
+            self._match(a, b, 901 + k, 700)
+        body = self.c.get("/admin/matches")[2]
+        self.assertIn("Hosts worth a look", body)
+        self.assertIn("won 5 of 5", body)
+
+    def test_matches_are_listed_with_doubtful_ones_marked_and_can_be_voided(self):
+        a, b = self.player("alice"), self.player("bob")
+        fine = self._match(a, b, 900, 700)
+        # a score at the very top of what the rounds allow, and a guest the master never brought in
+        from orbz_server.rank import score_ceiling
+        top = score_ceiling(10, self.app.cfg)
+        odd = self._match(a, b, top, 100, joined=False)
+        self.db.x("DELETE FROM joins")
+        body = self.c.get("/admin/matches")[2]
+        self.assertIn("alice 900/10", body)
+        self.assertIn("near the highest possible score", body)
+        self.assertIn("no record of joining", body)
+        self.assertEqual(body.count("near the highest possible score"), 1)       # only the doubtful match is marked for that
+        r0 = {n: self.db.scalar("SELECT rating FROM players WHERE name = ?", (n,)) for n in ("alice", "bob")}
+        self.assertEqual(r0, {"alice": 1532.0, "bob": 1468.0})
+        # void the first one: its 16 points go back, its records go, and the other match stays
+        self.c.post("/admin/matches/%d/void" % fine, {"page": "1"})
+        self.assertIn("done", self.c.last[1]["Location"])
+        self.assertEqual(self.db.scalar("SELECT rating FROM players WHERE name = 'alice'"), 1516.0)
+        self.assertEqual(self.db.scalar("SELECT rating FROM players WHERE name = 'bob'"), 1484.0)
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM match_players WHERE match_id = ?", (fine,)), 0)
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM match_players WHERE match_id = ?", (odd,)), 2)
+        self.assertEqual(self.db.scalar("SELECT void FROM matches WHERE id = ?", (fine,)), 1)
+        self.assertIn("void", self.c.get("/admin/matches")[2])
+        # twice is refused, an unknown match too, and it was written to the audit log
+        self.c.post("/admin/matches/%d/void" % fine)
+        self.assertIn("bad", self.c.last[1]["Location"])
+        self.c.post("/admin/matches/9999/void")
+        self.assertIn("bad", self.c.last[1]["Location"])
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM admin_audit WHERE event = 'match-void'"), 1)
+        # no csrf token, no void
+        self.c.post("/admin/matches/%d/void" % odd, {}, csrf=False)
+        self.assertEqual(self.db.scalar("SELECT void FROM matches WHERE id = ?", (odd,)), 0)
 
     def test_disable_enable_logout_and_delete_with_confirmation(self):
         pid = self.player("alice")

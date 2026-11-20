@@ -742,6 +742,16 @@ impl Interp {
 
     fn find_file_untraced(&self, rel: &str) -> Option<PathBuf> {
         let rel = rel.trim_start_matches("./").replace('\\', "/");
+        // names come from missions and, in a game, from the host: nothing outside the game's own folders may be opened
+        if rel.split('/').any(|c| c == "..") {
+            return None;
+        }
+        let drive = rel.len() >= 2 && rel.as_bytes()[1] == b':';
+        if rel.starts_with('/') || drive {
+            // an absolute name is only good when it already points into one of the folders
+            let p = PathBuf::from(&rel);
+            return if !drive && self.roots.iter().any(|r| p.starts_with(r)) && p.is_file() { Some(p) } else { None };
+        }
         for root in &self.roots {
             let direct = root.join(&rel);
             if direct.is_file() {
@@ -786,7 +796,8 @@ impl Interp {
         let rel = rel.trim_start_matches("./").replace('\\', "/");
         let mut cur = self.roots.first().cloned().unwrap_or_default();
         let mut matching = true;
-        for comp in rel.split('/').filter(|c| !c.is_empty()) {
+        // never out of the first folder: `..` and a drive letter are dropped
+        for comp in rel.split('/').filter(|c| !c.is_empty() && *c != ".." && !c.ends_with(':')) {
             let exact = cur.join(comp);
             if matching {
                 // the spelling that is on disk wins, also on a file system that ignores case (macOS, Windows), where

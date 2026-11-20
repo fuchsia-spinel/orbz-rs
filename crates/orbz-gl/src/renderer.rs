@@ -14,7 +14,9 @@ varying vec2 v_uv;
 varying vec2 v_uv2;
 varying vec3 v_l;
 varying float v_z;
+varying vec3 v_p;
 void main() {
+    v_p = a_pos;
     gl_Position = vec4(a_pos.x * u_proj.x, -a_pos.z * u_proj.y, u_proj.z * a_pos.y + u_proj.w, a_pos.y);
     v_uv = a_uv;
     v_uv2 = a_uv2;
@@ -45,6 +47,7 @@ varying vec2 v_uv;
 varying vec2 v_uv2;
 varying vec3 v_l;
 varying float v_z;
+varying vec3 v_p;
 void main() {
     vec3 q = a_pos * u_m[3].xyz;
     vec3 w = vec3(dot(u_m[0].xyz, q) + u_m[0].w, dot(u_m[1].xyz, q) + u_m[1].w, dot(u_m[2].xyz, q) + u_m[2].w);
@@ -61,6 +64,7 @@ void main() {
         v_l = a_l;
     }
     v_z = p.y;
+    v_p = p;
 }
 ";
 
@@ -70,10 +74,14 @@ uniform int u_mode;      // 0 opaque, 1 cutout, 2 alpha, 3 additive, 4 constant 
 uniform float u_alpha;
 uniform vec4 u_fog;      // near, far, enabled
 uniform vec3 u_fogc;
+uniform vec4 u_lp[4];    // lamps in view space: position, radius
+uniform vec4 u_lc[4];    // lamps: the colour they add
+uniform int u_nl;        // lamps in use
 varying vec2 v_uv;
 varying vec2 v_uv2;
 varying vec3 v_l;
 varying float v_z;
+varying vec3 v_p;
 vec4 finish(vec3 texel, float a) {
     if (u_mode == 1 && a < 0.5) discard;
     if ((u_mode == 2 || u_mode == 3) && a < 0.002) discard;
@@ -88,11 +96,23 @@ vec4 finish(vec3 texel, float a) {
     }
     if (u_mode >= 5 && u_mode < 8) a *= u_alpha;
     if (u_mode >= 5 && u_mode < 8 && a < 0.002) discard;
-    vec3 rgb = texel * v_l;
+    vec3 lit = v_l;
+    if (u_mode <= 2) {
+        // lamps add light to the surfaces within their reach (the same falloff as the software renderer)
+        for (int i = 0; i < 4; i++) {
+            if (i < u_nl) {
+                float t = clamp(1.0 - distance(v_p, u_lp[i].xyz) / u_lp[i].w, 0.0, 1.0);
+                lit += u_lc[i].rgb * (t * t * (3.0 - 2.0 * t));
+            }
+        }
+    }
+    lit = min(lit, max(v_l, vec3(1.0)));
+    vec3 rgb = texel * lit;
     if (u_fog.z > 0.5) {
         float t = clamp((v_z - u_fog.x) / (u_fog.y - u_fog.x), 0.0, 1.0);
         float k = 1.0 - (1.0 - t) * (1.0 - t);
-        rgb = mix(rgb, u_fogc, k);
+        // light that is added to the picture fades out in the haze instead of turning into the haze colour
+        rgb = (u_mode == 3 || u_mode == 6) ? rgb * (1.0 - k) : mix(rgb, u_fogc, k);
     }
     return vec4(rgb, u_mode == 0 || u_mode == 1 ? 1.0 : (u_mode == 4 ? u_alpha : a));
 }
@@ -150,6 +170,8 @@ struct Prog {
     basis: [GLint; 3],
     model: GLint,
     light: [GLint; 3],
+    /// lamps: view-space positions and radii, colours, how many
+    lamp: [GLint; 3],
     /// sampler uniforms: texture, or t0..t7 then a0, a1 for the terrain
     samplers: Vec<GLint>,
 }
@@ -220,9 +242,29 @@ pub struct GlRenderer {
     issue_secs: f64,
     /// the texture bound to each unit (0: unknown)
     bound: [GLuint; 10],
+    /// this frame's lamps in view space
+    lamps: Vec<Lamp>,
 }
 
 const FLOATS: usize = 10;
+
+/// Hands the frame's lamps to a program: view-space position and radius, colour, and how many.
+///
+/// # Safety
+/// The GL context must be current and the program in use.
+unsafe fn upload_lamps(gl: &Gl, loc: [GLint; 3], lamps: &[Lamp]) {
+    let n = lamps.len().min(MAX_LAMPS);
+    let (mut pr, mut col) = ([0f32; 16], [0f32; 16]);
+    for (i, l) in lamps.iter().take(n).enumerate() {
+        pr[i * 4..i * 4 + 4].copy_from_slice(&[l.p.x, l.p.y, l.p.z, l.r.max(0.01)]);
+        col[i * 4..i * 4 + 4].copy_from_slice(&[l.col[0], l.col[1], l.col[2], 0.0]);
+    }
+    (gl.Uniform1i)(loc[2], n as GLint);
+    if n > 0 {
+        (gl.Uniform4fv)(loc[0], MAX_LAMPS as GLsizei, pr.as_ptr());
+        (gl.Uniform4fv)(loc[1], MAX_LAMPS as GLsizei, col.as_ptr());
+    }
+}
 
 fn cstr(s: &str) -> CString {
     CString::new(s).unwrap()
@@ -260,7 +302,7 @@ impl GlRenderer {
                 bind(vao);
             }
             let pbo_ok = has_pixel_buffers(&s(VERSION), &s(EXTENSIONS));
-            let mut r = GlRenderer { gl, desc, tex_prog, terrain_prog, rtex_prog, rterrain_prog, vbo, arenas: Vec::new(), placed: HashMap::new(), textures: HashMap::new(), terrains: HashMap::new(), white: 0, fbos: Vec::new(), verts: Vec::new(), async_read: false, pbo_ok, pbos: [0; 2], pbo_dims: (0, 0), pbo_next: 0, pbo_ready: false, issue_secs: 0.0, bound: [0; 10] };
+            let mut r = GlRenderer { gl, desc, tex_prog, terrain_prog, rtex_prog, rterrain_prog, vbo, arenas: Vec::new(), placed: HashMap::new(), textures: HashMap::new(), terrains: HashMap::new(), white: 0, fbos: Vec::new(), verts: Vec::new(), async_read: false, pbo_ok, pbos: [0; 2], pbo_dims: (0, 0), pbo_next: 0, pbo_ready: false, issue_secs: 0.0, bound: [0; 10], lamps: Vec::new() };
             let white = Texture::solid([255, 255, 255, 255]);
             r.white = r.upload_texture(&white);
             Ok(r)
@@ -440,6 +482,7 @@ impl GlRenderer {
                         }
                     }
                     let p = if terrain { &self.terrain_prog } else { &self.tex_prog };
+                    upload_lamps(gl, p.lamp, &self.lamps);
                     for (i, loc) in p.samplers.iter().enumerate() {
                         (gl.Uniform1i)(*loc, i as GLint);
                     }
@@ -637,6 +680,7 @@ impl GlRenderer {
                     (gl.Uniform3f)(light_loc[1], light.color[0], light.color[1], light.color[2]);
                     (gl.Uniform3f)(light_loc[2], light.ambient[0], light.ambient[1], light.ambient[2]);
                     let p = if terrain { &self.rterrain_prog } else { &self.rtex_prog };
+                    upload_lamps(gl, p.lamp, &self.lamps);
                     for (k, loc) in p.samplers.iter().enumerate() {
                         (gl.Uniform1i)(*loc, k as GLint);
                     }
@@ -815,6 +859,7 @@ impl GpuBackend for GlRenderer {
         let prof = std::env::var("ORBZ_GLPROF").is_ok();
         let mut nruns = 0usize;
         self.issue_secs = 0.0;
+        self.lamps = b.view_lamps();
         let t_start = std::time::Instant::now();
         let focal = b.focal();
         let (near, far) = (b.cam.near.max(0.01), (b.cam.far * 1.1).max(near_min(b.cam.near)));
@@ -1085,6 +1130,17 @@ unsafe fn link(gl: &Gl, vert: &str, frag: &str, samplers: &[&str]) -> Result<Pro
         basis: [loc("u_right"), loc("u_fwd"), loc("u_up")],
         model,
         light: [loc("u_ldir"), loc("u_lcol"), loc("u_lamb")],
+        lamp: [
+            match loc("u_lp[0]") {
+                -1 => loc("u_lp"),
+                l => l,
+            },
+            match loc("u_lc[0]") {
+                -1 => loc("u_lc"),
+                l => l,
+            },
+            loc("u_nl"),
+        ],
         samplers: samplers.iter().map(|s| loc(s)).collect(),
     })
 }

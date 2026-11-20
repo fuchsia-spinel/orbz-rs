@@ -57,7 +57,7 @@ _CTRL1 = re.compile(r"[\x00-\x1f\x7f]")
 NOTICES = {"done": "Done.", "bad": "That did not work.", "pw": "Password changed. Your other sessions were signed out.",
            "out": "Other sessions signed out.", "wrong": "The confirmation did not match, nothing was deleted."}
 
-NAV = (("/admin", "Overview"), ("/admin/players", "Players"), ("/admin/maps", "Maps"), ("/admin/courses", "Courses"),
+NAV = (("/admin", "Overview"), ("/admin/players", "Players"), ("/admin/matches", "Matches"), ("/admin/maps", "Maps"), ("/admin/courses", "Courses"),
        ("/admin/messages", "Messages"), ("/admin/account", "Account"))
 
 
@@ -274,7 +274,7 @@ class AdminWeb:
                 return self.dashboard(req)
             return self.entry(req)
         if not req.session:
-            if p in ("/admin/players", "/admin/maps", "/admin/courses", "/admin/messages", "/admin/account") or p.startswith("/admin/player/"):
+            if p in ("/admin/players", "/admin/matches", "/admin/maps", "/admin/courses", "/admin/messages", "/admin/account") or p.startswith("/admin/player/"):
                 return self.redirect(req, "/admin")
             raise Bad(404)
         if p == "/admin/players":
@@ -282,6 +282,8 @@ class AdminWeb:
         m = re.match(r"^/admin/player/([0-9]{1,10})\Z", p)
         if m:
             return self.player(req, int(m.group(1)))
+        if p == "/admin/matches":
+            return self.matches(req)
         if p == "/admin/maps":
             return self.maps(req)
         if p == "/admin/courses":
@@ -501,6 +503,59 @@ class AdminWeb:
                             "Delete player", "danger"))
         return self.respond(req, 200, "Player", self.shell(req, r["name"], info + acts + delete))
 
+    def matches(self, req):
+        """Recent rated matches, the doubtful ones marked, each with a button that takes it back."""
+        from .rank import score_ceiling
+        c, page = self.cfg, self.page_no(req)
+        total = self.count("SELECT COUNT(*) FROM matches")
+        rows = self.db.q("SELECT m.*, (SELECT name FROM players WHERE id = m.reporter) AS rname FROM matches m ORDER BY id DESC LIMIT ? OFFSET ?",
+                         (PAGE, (page - 1) * PAGE))
+        tr = ""
+        for m in rows:
+            who, flags = "", []
+            for r in self.db.q("SELECT mp.*, p.name FROM match_players mp JOIN players p ON p.id = mp.player_id WHERE mp.match_id = ? "
+                               "ORDER BY mp.score DESC", (m["id"],)):
+                who += "%s %s/%s, " % (e(r["name"]), n(r["score"]), n(r["targets"]))
+                if r["score"] * 100 >= 85 * score_ceiling(r["targets"], c) and r["score"] > 0:
+                    flags.append("%s near the highest possible score" % e(r["name"]))
+                if r["player_id"] != m["reporter"] and not self.db.one(
+                        "SELECT 1 FROM joins WHERE host = ? AND player = ?", (m["reporter"], r["player_id"])):
+                    flags.append("%s: no record of joining" % e(r["name"]))
+            seen_ok = self.db.scalar("SELECT COUNT(*) FROM verdicts WHERE match_id = ? AND ok = 1", (m["id"],), 0)
+            seen_bad = self.db.scalar("SELECT COUNT(*) FROM verdicts WHERE match_id = ? AND ok = 0", (m["id"],), 0)
+            if seen_bad:
+                flags.insert(0, "<b>disputed: %d of %d players saw other scores</b>" % (seen_bad, seen_ok + seen_bad))
+            elif seen_ok:
+                flags.append("confirmed by %d player%s" % (seen_ok, "" if seen_ok == 1 else "s"))
+            if m["disputed"] == 2:
+                flags.append("looked at by an administrator and kept")
+            if m["unrated"]:
+                flags.append("moved no ratings: the host's daily limit")
+            if m["void"]:
+                status = "void" + ("; taken back after the players disagreed" if seen_bad else "")
+            else:
+                status = "; ".join(flags) or ""
+            if m["void"]:
+                acts = self.mini(req, "/admin/matches/%d/restore" % m["id"], "Restore", [("page", str(page))]) if m["snapshot"] else ""
+            else:
+                acts = self.mini(req, "/admin/matches/%d/void" % m["id"], "Void", [("page", str(page))], "danger")
+            tr += ('<tr><td class="num">%d</td><td>%s</td><td>%s</td><td class="num">%d s / %d</td><td>%s</td><td>%s</td><td class="acts">%s</td></tr>'
+                   % (m["id"], e(when(m["ts"])), e(m["rname"] or "-"), m["duration"], m["rounds"], who.rstrip(", ") or "-", status, acts))
+        table = ('<div class="scroll"><table><thead><tr><th class="num">ID</th><th>When</th><th>Posted by</th><th class="num">Time / rounds</th>'
+                 '<th>Players (score/targets)</th><th>Check</th><th></th></tr></thead><tbody>%s</tbody></table></div>'
+                 % (tr or '<tr><td colspan="7" class="dim">No matches yet.</td></tr>'))
+        hosts = ""
+        for hid, hname, hn, hw, hd, hu, why in self.app.rank.host_flags(req.now):
+            hosts += '<tr><td>%s</td><td class="num">%d</td><td class="num">%d</td><td>%s</td></tr>' % (e(hname), hn, hw, e(why))
+        if hosts:
+            hosts = ('<h2>Hosts worth a look</h2><div class="scroll"><table><thead><tr><th>Host</th><th class="num">Matches</th><th class="num">Won</th>'
+                     '<th>Why</th></tr></thead><tbody>%s</tbody></table></div><p class="small dim">A host that shows its players the same false scores it posts '
+                     'cannot be caught by their reports; it can only be noticed here and is held to a daily rating limit.</p>' % hosts)
+        note = ('<p class="small dim">Voiding takes a match back: the rating changes are reversed and the players lose it from their records. '
+                'A game host can only name players the master brought into its game, and no score above the highest possible one is accepted; '
+                'matches marked here are the ones worth a look. The players of a game also report the scores they saw: a match some of them saw differently is marked disputed, and is taken back by itself when two or more did (from different addresses, none of them the host\'s) and they outnumber those who saw the same. Restoring such a match puts the ratings back, keeps it from being taken back again, and counts against the players who disagreed: after a few of those their word no longer counts.</p>')
+        return self.respond(req, 200, "Matches", self.shell(req, "Matches (%s)" % n(total), hosts + note + table + self.pager(req, "/admin/matches", page, total)))
+
     def maps(self, req):
         rows = self.db.q("SELECT * FROM maps ORDER BY approved ASC, first_seen DESC LIMIT 300")
         tr = ""
@@ -579,6 +634,22 @@ class AdminWeb:
         m = re.match(r"^/admin/players/([0-9]{1,10})/(disable|enable|logout|delete)\Z", p)
         if m:
             return self.player_action(req, int(m.group(1)), m.group(2))
+        m = re.match(r"^/admin/matches/([0-9]{1,10})/restore\Z", p)
+        if m:
+            done = self.app.rank.restore_match(int(m.group(1)), req.now)
+            if done is None:
+                return self.redirect(req, "/admin/matches", "bad")
+            self.audit(req, "match-restore", "#%s: %s" % (m.group(1), ", ".join("%d:%d/%d" % t for t in done)))
+            page = req.form.get("page", "1")
+            return self.redirect(req, "/admin/matches" + ("?page=" + page if re.match(r"^[0-9]{1,5}\Z", page) else ""), "done")
+        m = re.match(r"^/admin/matches/([0-9]{1,10})/void\Z", p)
+        if m:
+            done = self.app.rank.void_match(int(m.group(1)))
+            if done is None:
+                return self.redirect(req, "/admin/matches", "bad")
+            self.audit(req, "match-void", "#%s: %s" % (m.group(1), ", ".join("%d:%d/%d" % t for t in done)))
+            page = req.form.get("page", "1")
+            return self.redirect(req, "/admin/matches" + ("?page=" + page if re.match(r"^[0-9]{1,5}\Z", page) else ""), "done")
         if p in ("/admin/maps/approve", "/admin/maps/delete"):
             crc = f.get("crc", "").strip()
             if not _CRC.match(crc):

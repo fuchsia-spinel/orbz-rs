@@ -46,7 +46,8 @@ class App:
             secret = secrets.token_hex(32)
             self.rank._meta_set("ticket_secret", secret)
         self.master = M.MasterService(cfg, self.registry, self.lock, self.verifier, self.throttle, nat=self.nat,
-                                      ticket_secret=bytes.fromhex(secret), rank_of=self.rank.rank_of)
+                                      ticket_secret=bytes.fromhex(secret), rank_of=self.rank.rank_of,
+                                      on_join=self.rank.note_join)
 
         from .web import Web                              # the public pages (read-only, no JavaScript)
         self.web = Web(self, now=now) if cfg.web_enabled else None

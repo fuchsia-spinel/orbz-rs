@@ -145,6 +145,8 @@ pub struct Inner {
     ambient: HashSet<ObjId>,
     /// per ball: (was under water, time it last left the water)
     water: HashMap<ObjId, (bool, u64)>,
+    /// per ghost ball on a client: where it was drawn at the previous tick (its trail follows what is seen, not the newest sample)
+    shown: HashMap<ObjId, V3>,
     soft: Option<Rc<Texture>>,
     seed: u32,
 }
@@ -312,6 +314,7 @@ pub fn step(it: &mut Interp) {
     let mut splashes: Vec<(String, V3, V3)> = Vec::new();
     let mut ring_spawns: Vec<Ring> = Vec::new();
     let hidden = objs(it).0.borrow().hidden.clone();
+    let remote = crate::net::is_client(it);
     let ids: Vec<ObjId> = {
         let mut v: Vec<ObjId> = it.objects.keys().copied().collect();
         v.sort_unstable();
@@ -326,10 +329,37 @@ pub fn step(it: &mut Interp) {
         match class.as_str() {
             "ball" => {
                 let Some(db) = datablock_of(it, id) else { continue };
-                let (vel, stopped, frozen, under, contact, water_ev) = ball::with_state(it, id, |b| (b.vel, b.stopped, b.frozen, b.under_water, b.terrain_contact, b.water_event));
+                let (vel, stopped, frozen, under, mut contact, mut water_ev) = ball::with_state(it, id, |b| (b.vel, b.stopped, b.frozen, b.under_water, b.terrain_contact, b.water_event));
                 let visible = !hidden.contains(&id) && fade_of(it, id) > 0.004;
-                let pos = get_xform(it, id).p;
-                let prev = objs(it).0.borrow().prev_pos.get(&id).copied().unwrap_or(pos);
+                let mut pos = get_xform(it, id).p;
+                let mut prev = objs(it).0.borrow().prev_pos.get(&id).copied().unwrap_or(pos);
+                let followed = objs(it).0.borrow().pred.get(&id).map_or(false, |p| p.sim);
+                if remote && !followed {
+                    // another player's ball: the host sent its velocity and flags and what its physics did on each tick. The
+                    // ball is drawn a little behind the newest sample, so its trail follows where it is drawn and its dust and
+                    // splash come when it is seen to land
+                    pos = crate::objs::render_xform(it, id).p;
+                    prev = match st.shown.get(&id) {
+                        Some(p) if (*p - pos).len() < 20.0 => *p,
+                        _ => pos,
+                    };
+                    st.shown.insert(id, pos);
+                    let ev = {
+                        let o = objs(it);
+                        let mut o = o.0.borrow_mut();
+                        let (frac, buffered) = (o.tick_frac, o.buffered);
+                        match o.ball_ev.get_mut(&id) {
+                            Some(e) => {
+                                // the drawing is at sample `latest - 2 + floor(frac)` (`frac` runs 0..2 between the three newest)
+                                let shown = if buffered { e.latest.wrapping_sub(2).wrapping_add(frac.clamp(0.0, 2.0) as u32) } else { e.latest };
+                                e.take_up_to(shown)
+                            }
+                            None => 0,
+                        }
+                    };
+                    contact = visible && !stopped && !frozen && ev & 1 != 0;
+                    water_ev = if ev & 2 != 0 { Some(ev & 4 != 0) } else { None };
+                }
                 let speed = vel.len();
                 let w = st.water.entry(id).or_insert((false, 0));
                 if w.0 && !under {
@@ -404,6 +434,7 @@ pub fn step(it: &mut Interp) {
         it.objects.contains_key(&id) || !e.is_empty()
     });
     st.water.retain(|id, _| it.objects.contains_key(id));
+    st.shown.retain(|id, _| it.objects.contains_key(id));
     st.ambient.retain(|id| it.objects.contains_key(id));
     // bursts go into their (persistent) emitter before it is stepped
     for b in bursts {
@@ -509,34 +540,61 @@ pub fn install(it: &mut Interp) {
     it.ext_insert(Rc::new(Particles(RefCell::new(Inner::default()))));
     it.register_method("CourseTarget", "activateAmbientEmitter", |it, this, a| {
         let on = a.first().map(|v| v.as_num() != 0.0).unwrap_or(true);
-        let ps = particles(it);
-        let mut st = ps.0.borrow_mut();
-        if on {
-            st.ambient.insert(this);
-        } else {
-            st.ambient.remove(&this);
-        }
+        set_ambient(it, this, on);
+        crate::net::note_fx(it, this, true, on);
         Value::default()
     });
     it.register_method("CourseTarget", "activateHitEmitter", |it, this, a| {
         let on = a.first().map(|v| v.as_num() != 0.0).unwrap_or(true);
-        let ps = particles(it);
-        let mut st = ps.0.borrow_mut();
-        if !on {
-            st.live.remove(&Key::TargetHit(this));
-            return Value::default();
-        }
-        let Some(db) = it.find_object(&it.get_field(this, "dataBlock")) else { return Value::default() };
-        let name = it.get_field(db, "hitEmitter").as_string();
-        if let Some(data) = load_emitter(it, &mut st, &name) {
-            st.seed = st.seed.wrapping_add(1);
-            let mut e = Emitter::new(data, st.seed);
-            // a hit is a short burst: the emitter's own lifetime, or a third of a second
-            e.life_left = Some(if e.data.lifetime_ms > 0.0 { e.data.lifetime_ms } else { 300.0 });
-            st.live.insert(Key::TargetHit(this), e);
-        }
+        hit_emitter(it, this, on);
+        crate::net::note_fx(it, this, false, on);
         Value::default()
     });
+}
+
+/// The target's ambient emitter (the hovering sparkle) on or off.
+pub fn set_ambient(it: &Interp, this: ObjId, on: bool) {
+    let ps = particles(it);
+    let mut st = ps.0.borrow_mut();
+    if on {
+        st.ambient.insert(this);
+    } else {
+        st.ambient.remove(&this);
+    }
+}
+
+/// How many emitters are alive (trails, dust, bursts, ambient sparkles): for tests and the profiler.
+pub fn live_emitters(it: &Interp) -> usize {
+    particles(it).0.borrow().live.len()
+}
+
+/// Whether the ball has a dust emitter running (it exists from the first puff).
+#[cfg(test)]
+pub fn has_dust(it: &Interp, ball: ObjId) -> bool {
+    particles(it).0.borrow().live.contains_key(&Key::BallDust(ball))
+}
+
+pub fn ambient_on(it: &Interp, this: ObjId) -> bool {
+    particles(it).0.borrow().ambient.contains(&this)
+}
+
+/// The target's hit emitter: a short burst that clears itself (on), or cut short (off).
+pub fn hit_emitter(it: &Interp, this: ObjId, on: bool) {
+    let ps = particles(it);
+    let mut st = ps.0.borrow_mut();
+    if !on {
+        st.live.remove(&Key::TargetHit(this));
+        return;
+    }
+    let Some(db) = it.find_object(&it.get_field(this, "dataBlock")) else { return };
+    let name = it.get_field(db, "hitEmitter").as_string();
+    if let Some(data) = load_emitter(it, &mut st, &name) {
+        st.seed = st.seed.wrapping_add(1);
+        let mut e = Emitter::new(data, st.seed);
+        // a hit is a short burst: the emitter's own lifetime, or a third of a second
+        e.life_left = Some(if e.data.lifetime_ms > 0.0 { e.data.lifetime_ms } else { 300.0 });
+        st.live.insert(Key::TargetHit(this), e);
+    }
 }
 
 #[cfg(test)]

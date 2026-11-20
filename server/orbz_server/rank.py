@@ -9,6 +9,7 @@ import re
 import secrets
 
 from . import auth
+from .ipaddr import net_key
 
 LOGIN_REQUIRED = "0^8"
 UNKNOWN = "0^-1"
@@ -248,8 +249,92 @@ class RankService:
         return "1"
 
     # ------------------------------------------------------------------ matches
+    def note_join(self, host, player, now):
+        """The master brought `player` into `host`'s game: what lets `host` post a result that names `player`."""
+        if not host or not player or host == player:
+            return
+        with self.db.transaction():
+            self.db.x("INSERT OR REPLACE INTO joins (host, player, ts) VALUES (?,?,?)", (int(host), int(player), int(now)))
+            self.db.x("DELETE FROM joins WHERE ts < ?", (int(now) - 2 * max(self.cfg.join_valid_seconds, 86400),))
+
+    def void_match(self, mid):
+        """Take a rated match back (an administrator found it false): the rating changes are reversed, the players' records of
+        it are removed, and the match stays listed as void. Returns the players' (id, score, targets) or None."""
+        import json
+        with self.db.transaction():
+            m = self.db.one("SELECT * FROM matches WHERE id = ?", (int(mid),))
+            if not m or m["void"]:
+                return None
+            rows = self.db.q("SELECT player_id, ts, score, targets, win, rating_delta FROM match_players WHERE match_id = ?", (int(mid),))
+            for r in rows:
+                self.db.x("UPDATE players SET rating = MAX(0, rating - ?) WHERE id = ?", (r["rating_delta"], r["player_id"]))
+            self.db.x("DELETE FROM match_players WHERE match_id = ?", (int(mid),))
+            self.db.x("UPDATE matches SET void = 1, snapshot = ? WHERE id = ?", (json.dumps([dict(r) for r in rows]), int(mid)))
+        return [(r["player_id"], r["score"], r["targets"]) for r in rows]
+
+    def restore_match(self, mid, now):
+        """Put a voided match back (an administrator found the players who disagreed with the host wrong, or the void itself was a
+        mistake): ratings and records are as they were, the match is marked as looked at so that it is not taken back by itself
+        again, and each player whose disagreement caused the void gets a strike. Returns the players' (id, score, targets) or
+        None (no such void match, or one voided before restoring was possible)."""
+        import json
+        with self.db.transaction():
+            m = self.db.one("SELECT * FROM matches WHERE id = ?", (int(mid),))
+            if not m or not m["void"] or not m["snapshot"]:
+                return None
+            rows = json.loads(m["snapshot"])
+            for r in rows:
+                self.db.x("INSERT INTO match_players (match_id, player_id, ts, score, targets, win, rating_delta) VALUES (?,?,?,?,?,?,?)",
+                          (int(mid), r["player_id"], r["ts"], r["score"], r["targets"], r["win"], r["rating_delta"]))
+                self.db.x("UPDATE players SET rating = MAX(0, rating + ?) WHERE id = ?", (r["rating_delta"], r["player_id"]))
+            self.db.x("UPDATE matches SET void = 0, disputed = 2, snapshot = '' WHERE id = ?", (int(mid),))
+            for v in self.db.q("SELECT player FROM verdicts WHERE match_id = ? AND ok = 0", (int(mid),)):
+                self.db.x("INSERT OR IGNORE INTO witness_strikes (player, match_id, ts) VALUES (?,?,?)", (v["player"], int(mid), int(now)))
+        return [(r["player_id"], r["score"], r["targets"]) for r in rows]
+
+    def host_gain_blocked(self, host, rows, now):
+        """Would this match take an account above what one host's games may give it in a day? (`rating_gain_cap_per_host_per_day`)
+        `rows` carry the new rating change of each player under "delta"."""
+        cap = float(self.cfg.rating_gain_cap_per_host_per_day)
+        if cap <= 0:
+            return False
+        for r in rows:
+            if r["delta"] <= 0:
+                continue
+            got = self.db.scalar(
+                "SELECT COALESCE(SUM(mp.rating_delta), 0) FROM match_players mp JOIN matches m ON m.id = mp.match_id "
+                "WHERE m.reporter = ? AND mp.player_id = ? AND mp.ts >= ? AND mp.rating_delta > 0 AND m.void = 0",
+                (int(host), r["id"], now - 86400), 0.0)
+            if got + r["delta"] > cap:
+                return True
+        return False
+
+    def host_flags(self, now):
+        """Hosts whose recent results deserve a look: they win nearly every match they host, several were disputed by the
+        players, or they keep reaching the daily rating cap. [(player id, name, matches, wins, disputed, unrated, reasons)]"""
+        c = self.cfg
+        out = []
+        for r in self.db.q(
+                "SELECT m.reporter AS host, COUNT(*) AS n, SUM(mp.win) AS wins, SUM(m.disputed = 1) AS disputed, SUM(m.unrated) AS unrated "
+                "FROM matches m LEFT JOIN match_players mp ON mp.match_id = m.id AND mp.player_id = m.reporter "
+                "WHERE m.void = 0 AND m.ts >= ? AND m.reporter != 0 GROUP BY m.reporter HAVING n >= 1 ORDER BY n DESC",
+                (now - c.host_flag_days * 86400,)):
+            why = []
+            if r["n"] >= c.host_flag_min_matches and (r["wins"] or 0) * 100 >= c.host_flag_win_percent * r["n"]:
+                why.append("won %d of %d of its own matches" % (r["wins"] or 0, r["n"]))
+            if (r["disputed"] or 0) >= c.host_flag_disputed:
+                why.append("%d matches disputed by the players" % r["disputed"])
+            if (r["unrated"] or 0) >= c.host_flag_unrated:
+                why.append("reached the daily rating cap %d times" % r["unrated"])
+            if why:
+                name = self.db.scalar("SELECT name FROM players WHERE id = ?", (r["host"],), "?")
+                out.append((r["host"], name, r["n"], r["wins"] or 0, r["disputed"] or 0, r["unrated"] or 0, "; ".join(why)))
+        return out
+
     def v_result(self, f, ctx):
-        """result^crc^platform^duration^rounds^players^(id^score^targets)*players -- posted by the hosting game server."""
+        """result^crc^platform^duration^rounds^players^(id^score^targets)*players -- posted by the hosting game server.
+        Failures: 1 unknown map, 2 malformed, 3 too many, 4 duplicate player, 5 unknown player, 6 reporter not playing,
+        7 impossible scores, 8 a player in it never joined the reporter's game."""
         crc, platform, duration, rounds, count = (self.field(f, i) for i in range(5))
         if not (is_int(crc) and is_int(duration) and is_int(rounds) and is_int(count) and _PLATFORM.match(platform)):
             return self.fail(2)
@@ -288,6 +373,13 @@ class RankService:
         rnd = int(rounds)
         if c.result_reporter_must_play and ctx.session.player_id not in seen:
             return self.fail(6)
+        # the host cannot speak for an account that never joined it: the master saw who it brought in
+        if c.result_players_must_have_joined:
+            for pid in seen:
+                if pid != ctx.session.player_id and not self.db.scalar(
+                        "SELECT 1 FROM joins WHERE host = ? AND player = ? AND ts >= ?",
+                        (ctx.session.player_id, pid, ctx.now - c.join_valid_seconds)):
+                    return self.fail(8)
         if any(r["score"] < 0 or r["targets"] > c.max_targets_per_round * rnd or r["score"] > score_ceiling(r["targets"], c)
                for r in rows):
             return self.fail(7)
@@ -307,25 +399,116 @@ class RankService:
         n, k = len(rows), float(c.elo_k)
         hi = max(r["score"] for r in rows)
         lo = min(r["score"] for r in rows)
+        for i, r in enumerate(rows):
+            delta = 0.0
+            for j, o in enumerate(rows):
+                if i == j:
+                    continue
+                actual = 1.0 if r["score"] > o["score"] else (0.0 if r["score"] < o["score"] else 0.5)
+                expect = 1.0 / (1.0 + math.pow(10.0, (o["rating"] - r["rating"]) / 400.0))
+                delta += actual - expect
+            r["delta"] = delta * k / (n - 1)
+            r["win"] = 1 if (hi > lo and r["score"] == hi) else 0
+        # what one host's games can give an account in a day is limited: this is all a host that lies to its own clients can get
+        unrated = self.host_gain_blocked(ctx.session.player_id, rows, ctx.now)
         with self.db.transaction():
-            cur = self.db.x("INSERT INTO matches (ts, crc, platform, duration, rounds, players, sig, ip, reporter) "
-                            "VALUES (?,?,?,?,?,?,?,?,?)", (ctx.now, crc, platform, duration, int(rounds), count, sig, ctx.ip,
-                                                           ctx.session.player_id))
+            cur = self.db.x("INSERT INTO matches (ts, crc, platform, duration, rounds, players, sig, ip, reporter, unrated) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,?)", (ctx.now, crc, platform, duration, int(rounds), count, sig, ctx.ip,
+                                                             ctx.session.player_id, 1 if unrated else 0))
             mid = cur.lastrowid
-            for i, r in enumerate(rows):
-                delta = 0.0
-                for j, o in enumerate(rows):
-                    if i == j:
-                        continue
-                    actual = 1.0 if r["score"] > o["score"] else (0.0 if r["score"] < o["score"] else 0.5)
-                    expect = 1.0 / (1.0 + math.pow(10.0, (o["rating"] - r["rating"]) / 400.0))
-                    delta += actual - expect
-                delta *= k / (n - 1)
-                win = 1 if (hi > lo and r["score"] == hi) else 0
+            for r in rows:
+                delta = 0.0 if unrated else r["delta"]
                 self.db.x("INSERT INTO match_players (match_id, player_id, ts, score, targets, win, rating_delta) "
-                          "VALUES (?,?,?,?,?,?,?)", (mid, r["id"], ctx.now, r["score"], r["targets"], win, delta))
-                self.db.x("UPDATE players SET rating = MAX(0, rating + ?) WHERE id = ?", (delta, r["id"]))
+                          "VALUES (?,?,?,?,?,?,?)", (mid, r["id"], ctx.now, r["score"], r["targets"], r["win"], delta))
+                if delta:
+                    self.db.x("UPDATE players SET rating = MAX(0, rating + ?) WHERE id = ?", (delta, r["id"]))
+        # players who already told what they saw (their game ended before the host's post arrived)
+        # (a report from before this match began is about an earlier one)
+        for w in self.db.q("SELECT * FROM witness WHERE host = ? AND (crc = ? OR crc = '0') AND ts >= ?",
+                           (ctx.session.player_id, crc, ctx.now - min(c.witness_window_seconds, duration))):
+            self._judge(mid, w)
+        self._evaluate(mid, ctx.now)
         return "1"
+
+    # ------------------------------------------------------------------ witnesses
+    def v_witness(self, f, ctx):
+        """witness^crc^count^(name^score)*count -- posted by a player (not the host; `crc` is the course checksum, or 0 when not known) when a match ends: the final scores as its own
+        game showed them. The server compares them with the result the host posts (or has posted) for that game: a result the players
+        did not see is marked disputed, and taken back when enough of them say so. Failures: 1 unknown map, 2 malformed, 3 too many,
+        8 not in a game the master brokered."""
+        crc, count = self.field(f, 0), self.field(f, 1)
+        c = self.cfg
+        if not (is_int(crc) and is_int(count)) or not 1 <= int(count) <= c.max_players_per_match or len(f) < 2 + 2 * int(count):
+            return self.fail(2)
+        me = ctx.session.player_id
+        if self.th.limited("witness", "a%d" % me, c.witness_per_account_per_min, 60, ctx.now):
+            return self.fail(3)
+        self.th.hit("witness", "a%d" % me, ctx.now)
+        scores = {}
+        for i in range(int(count)):
+            name, score = self.field(f, 2 + 2 * i), self.field(f, 3 + 2 * i)
+            if not name or not is_int(score):
+                return self.fail(2)
+            scores[name.strip().lower()] = int(score)
+        j = self.db.one("SELECT host, ts FROM joins WHERE player = ? AND ts >= ? ORDER BY ts DESC LIMIT 1", (me, ctx.now - c.join_valid_seconds))
+        if j is None:
+            return self.fail(8)
+        import json
+        self.db.x("DELETE FROM witness WHERE ts < ?", (ctx.now - 3600,))
+        ipk = net_key(ctx.ip)
+        self.db.x("INSERT OR REPLACE INTO witness (player, host, crc, ts, scores, ip) VALUES (?,?,?,?,?,?)",
+                  (me, j["host"], crc, ctx.now, json.dumps(scores), ipk))
+        # (a client does not know the course's checksum and says 0: it then goes by the host and the time alone)
+        m = self.db.one("SELECT id FROM matches WHERE reporter = ? AND (crc = ? OR ? = '0') AND void = 0 AND ts >= ? ORDER BY id DESC LIMIT 1",
+                        (j["host"], crc, crc, ctx.now - c.witness_window_seconds))
+        if m is not None:
+            self._judge(m["id"], {"player": me, "scores": json.dumps(scores), "ip": ipk})
+            self._evaluate(m["id"], ctx.now)
+        return "1"
+
+    def _judge(self, mid, w):
+        """Compare one player's view of the scores with the posted match: it agrees when every player it names that is in the match
+        has the score the match gives, and it names at least itself."""
+        import json
+        if self.db.one("SELECT 1 FROM verdicts WHERE match_id = ? AND player = ?", (mid, w["player"])):
+            return
+        seen = json.loads(w["scores"])
+        posted = {r["name"].strip().lower(): r["score"] for r in self.db.q(
+            "SELECT p.name, mp.score FROM match_players mp JOIN players p ON p.id = mp.player_id WHERE mp.match_id = ?", (mid,))}
+        me = self.db.scalar("SELECT name FROM players WHERE id = ?", (w["player"],), "").strip().lower()
+        if me not in posted or me not in seen:
+            return          # a player who was not in that match cannot speak to it
+        common = [k for k in seen if k in posted]
+        ok = all(seen[k] == posted[k] for k in common)
+        self.db.x("INSERT OR IGNORE INTO verdicts (match_id, player, ok, ip) VALUES (?,?,?,?)", (mid, w["player"], 1 if ok else 0, w["ip"] or ""))
+
+    def _evaluate(self, mid, now):
+        """Mark a match disputed as soon as a player saw other scores; take it back when enough of them did. Those who disagree
+        count only when they are independent of each other and of the host: one voice per network address, not the host's own
+        address, and not a player whose disagreements an administrator has overturned too often."""
+        m = self.db.one("SELECT reporter, ip, void, disputed FROM matches WHERE id = ?", (mid,))
+        if m is None:
+            return
+        agree = self.db.scalar("SELECT COUNT(*) FROM verdicts WHERE match_id = ? AND ok = 1", (mid,), 0)
+        bad_rows = self.db.q("SELECT player, ip FROM verdicts WHERE match_id = ? AND ok = 0", (mid,))
+        if not bad_rows:
+            return
+        if m["disputed"] == 0:
+            self.db.x("UPDATE matches SET disputed = 1 WHERE id = ?", (mid,))
+        if m["void"] or m["disputed"] == 2:
+            return                      # already taken back, or an administrator has looked at it and kept it
+        c = self.cfg
+        since = int(now) - c.witness_strike_days * 86400
+        host_ip = net_key(m["ip"]) if m["ip"] else ""
+        voices = set()
+        for v in bad_rows:
+            if self.db.scalar("SELECT COUNT(*) FROM witness_strikes WHERE player = ? AND ts >= ?", (v["player"], since), 0) >= c.witness_strike_limit:
+                continue
+            if v["ip"] and v["ip"] == host_ip:
+                continue
+            voices.add(v["ip"] or "p%d" % v["player"])
+        if len(voices) >= c.witness_void_min_disagreeing and len(voices) > agree:
+            self.void_match(mid)
 
     # ------------------------------------------------------------------ rank queries
     def v_rank(self, f, ctx):

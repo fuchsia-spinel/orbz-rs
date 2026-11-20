@@ -40,3 +40,30 @@ fn writes_reuse_folders_and_files_that_differ_only_in_case() {
     assert_eq!(it.write_path("Brand/New/f.cs"), root.join("Brand/New/f.cs"));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn names_that_lead_out_of_the_games_folders_open_nothing_and_writes_stay_inside() {
+    let base = std::env::temp_dir().join(format!("orbz_files_{}", std::process::id()));
+    let root = base.join("game");
+    std::fs::create_dir_all(root.join("fps")).unwrap();
+    std::fs::write(root.join("fps/ok.txt"), "x").unwrap();
+    std::fs::write(base.join("secret.txt"), "s").unwrap();
+    let mut it = Interp::new();
+    it.roots.clear();
+    it.add_root(root.clone());
+    assert!(it.find_file("fps/ok.txt").is_some());
+    assert!(it.find_file("./fps/ok.txt").is_some());
+    assert!(it.find_file("fps\\ok.txt").is_some(), "a backslash is a separator");
+    assert!(it.find_file("../secret.txt").is_none(), "up and out");
+    assert!(it.find_file("fps/../../secret.txt").is_none());
+    assert!(it.find_file("fps\\..\\..\\secret.txt").is_none());
+    assert!(it.find_file(base.join("secret.txt").to_str().unwrap()).is_none(), "an absolute name outside the folders");
+    assert!(it.find_file(root.join("fps/ok.txt").to_str().unwrap()).is_some(), "an absolute name that is inside them");
+    assert!(it.find_file("C:/Windows/win.ini").is_none());
+    // writes land under the first folder whatever the name says
+    let w = it.write_path("../../outside.txt");
+    assert!(w.starts_with(&root) && !w.to_string_lossy().contains(".."), "{w:?}");
+    let w = it.write_path("C:/x/y.txt");
+    assert!(w.starts_with(&root), "{w:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -58,12 +58,66 @@ pub struct ObjsInner {
     /// to be absorbed
     pub pred: HashMap<ObjId, PredView>,
     pub fades: HashMap<ObjId, Fade>,
+    /// another player's ball that the game has just put at the aiming camera (up to `LAUNCH_LIFT` m above where it lay) to
+    /// launch it from there: (how far it was moved, when it showed up). It is drawn rising from where it lay into the flight
+    /// instead of snapping, see `launch_offset`.
+    pub launch: HashMap<ObjId, (V3, u64)>,
+    /// when (client time) a ghost's position last arrived in a per-tick datagram: the host's every-half-second full snapshot is
+    /// only there to repair what lost datagrams left behind, and must not undo (or jump) one that is being followed
+    pub dg_at: HashMap<ObjId, u64>,
+    /// per ghost ball: what the host's physics did on each of its recent ticks (see `BallEvents`)
+    pub ball_ev: HashMap<ObjId, BallEvents>,
     /// how far a rolling ball has turned (cosmetic: the exe keeps only the ball's heading)
     pub spin: HashMap<ObjId, Spin>,
     /// when an object was first drawn: its ambient animation starts then
     pub born: HashMap<ObjId, u64>,
     /// `setSkinName`: textures named `base.*` are shown as `<skin>.*`
     pub skins: HashMap<ObjId, String>,
+}
+
+/// What the host's physics said happened to a ball on each tick (bit 0: touched ground or a building, 1: crossed the water
+/// surface, 2: going in), kept until the drawing has caught up with that tick so its dust and splash come when the ball is
+/// seen to land, not when the datagram happened to arrive.
+#[derive(Default, Clone, Debug)]
+pub struct BallEvents {
+    /// number of the newest sample
+    pub latest: u32,
+    /// the highest sample whose events have been used
+    pub used: u32,
+    /// (sample, events) of the recent samples that had any
+    pub q: std::collections::VecDeque<(u32, u8)>,
+}
+
+impl BallEvents {
+    pub fn push(&mut self, ev: u8) {
+        self.latest = self.latest.wrapping_add(1);
+        if ev != 0 {
+            self.q.push_back((self.latest, ev));
+            while self.q.len() > 16 {
+                self.q.pop_front();
+            }
+        }
+    }
+
+    /// The events of the samples the drawing has passed since the last call, `shown` being the one it is at.
+    pub fn take_up_to(&mut self, shown: u32) -> u8 {
+        let mut bits = 0;
+        while let Some(&(n, ev)) = self.q.front() {
+            if n.wrapping_sub(self.used) as i32 <= 0 {
+                self.q.pop_front();
+                continue;
+            }
+            if n.wrapping_sub(shown) as i32 > 0 {
+                break;
+            }
+            bits |= ev;
+            self.q.pop_front();
+        }
+        if shown.wrapping_sub(self.used) as i32 > 0 {
+            self.used = shown;
+        }
+        bits
+    }
 }
 
 /// How a predicted ball is drawn.
@@ -82,6 +136,27 @@ pub const SPIN_DT: f32 = 0.032;
 /// How far behind the newest sample a client draws, in ticks. One tick is what the interpolation itself needs; the other half
 /// is the room a late datagram has before the picture would have to wait for it.
 pub const VIEW_DELAY_TICKS: f32 = 1.5;
+
+/// The most the game lifts a ball to the aiming camera before a shot (`ball::aim_from`).
+pub const LAUNCH_LIFT: f32 = 5.0;
+/// How long the lift takes to show, from the moment the flight itself would start to show.
+pub const LAUNCH_BLEND_MS: u64 = 160;
+
+/// Is this move a ball put up at its aiming camera: straight up, by something between a hand and `LAUNCH_LIFT`? (A teleportal
+/// or a return to the start is a different distance and direction and stays the jump it is.)
+pub fn is_launch_lift(from: V3, to: V3) -> bool {
+    let d = to - from;
+    d.z > 0.2 && d.z <= LAUNCH_LIFT + 0.05 && d.x.abs() < 0.02 && d.y.abs() < 0.02
+}
+
+/// What still has to be subtracted from a ball's drawn position because of its launch lift at client time `now`.
+pub fn launch_offset(inner: &ObjsInner, id: ObjId, now: u64) -> V3 {
+    let Some(&(off, t0)) = inner.launch.get(&id) else { return V3::ZERO };
+    // the flight is drawn VIEW_DELAY_TICKS late: the rise starts then
+    let start = t0 + (VIEW_DELAY_TICKS * SPIN_DT * 1000.0) as u64;
+    let t = (now.saturating_sub(start) as f32 / LAUNCH_BLEND_MS as f32).clamp(0.0, 1.0);
+    off * (1.0 - t * t * (3.0 - 2.0 * t))
+}
 
 pub type Mat3 = [[f32; 3]; 3];
 
@@ -192,6 +267,9 @@ pub fn render_xform(it: &Interp, id: ObjId) -> Xform {
         x.p = x.p + p.err;
     } else if let Some(p) = pv {
         x.p = x.p + p.err;
+    }
+    if pv.is_none() {
+        x.p = x.p - launch_offset(&o, id, it.sim_time);
     }
     if let Some(sp) = o.spin.get(&id) {
         let f = if pv.map_or(false, |p| p.sim) {
@@ -560,5 +638,57 @@ mod tests {
         set_xform(&it, id, Xform { p: v3(100.0, 0.0, 0.0), ..Xform::IDENTITY });
         objs(&it).0.borrow_mut().tick_frac = 0.25;
         assert_eq!(render_xform(&it, id).p.x, 100.0);
+    }
+}
+
+#[cfg(test)]
+mod ball_event_tests {
+    use super::BallEvents;
+
+    #[test]
+    fn events_come_once_when_the_drawing_gets_to_them() {
+        let mut e = BallEvents::default();
+        e.push(0);
+        e.push(1); // sample 2 touched the ground
+        e.push(0);
+        e.push(0b110); // sample 4 went into the water
+        // drawn at sample 1: nothing yet
+        assert_eq!(e.take_up_to(1), 0);
+        // at sample 2: the touch, once
+        assert_eq!(e.take_up_to(2), 1);
+        assert_eq!(e.take_up_to(2), 0);
+        // the drawing skipped past 3 and 4 in one go: the water comes
+        assert_eq!(e.take_up_to(5), 0b110);
+        assert_eq!(e.take_up_to(5), 0);
+        // a late datagram carrying an old sample number cannot bring an event back
+        let mut e = BallEvents::default();
+        for _ in 0..3 {
+            e.push(0);
+        }
+        e.take_up_to(3);
+        e.push(1);
+        assert_eq!(e.take_up_to(3), 0, "a sample that is not yet drawn waits");
+        assert_eq!(e.take_up_to(4), 1);
+    }
+
+    #[test]
+    fn the_queue_does_not_grow_without_bound() {
+        let mut e = BallEvents::default();
+        for _ in 0..1000 {
+            e.push(1);
+        }
+        assert!(e.q.len() <= 16);
+        // a ball that is never drawn (hidden) still does not pile events up
+        assert_eq!(e.take_up_to(e.latest), 1);
+        assert!(e.q.is_empty());
+    }
+
+    #[test]
+    fn sample_numbers_wrap() {
+        let mut e = BallEvents { latest: u32::MAX - 1, used: u32::MAX - 1, ..Default::default() };
+        e.push(1); // MAX
+        e.push(1); // wraps to 0
+        assert_eq!(e.take_up_to(u32::MAX), 1);
+        assert_eq!(e.take_up_to(0), 1);
     }
 }

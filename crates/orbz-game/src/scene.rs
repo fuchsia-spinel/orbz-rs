@@ -295,6 +295,13 @@ fn preload_effect_textures(it: &Interp, deadline: std::time::Instant) -> bool {
     true
 }
 
+/// Like [`texture_by_path`] for code that already holds the scene (the extension may be given or left off).
+pub(crate) fn load_texture_path(it: &Interp, inner: &mut SceneInner, path: &str) -> Option<Rc<Texture>> {
+    let path = path.trim().trim_start_matches('/');
+    let (dir, name) = path.rsplit_once('/').map(|(d, n)| (d.to_string(), n.to_string())).unwrap_or((String::new(), path.to_string()));
+    load_texture(it, inner, &dir, &name)
+}
+
 /// A texture by its path without extension (`fps/data/textures/particles/dust1`).
 pub fn texture_by_path(it: &Interp, path: &str) -> Option<Rc<Texture>> {
     let sc = scene(it);
@@ -681,7 +688,7 @@ fn sync_until(it: &Interp, deadline: Option<std::time::Instant>) -> bool {
 
 /// The file of a `TSStatic`'s shape. Mission files say `~/data/shapes/...`; `~` is the mod folder (`fps`), whichever script happens
 /// to be running when the scene is built (without this the building's collision hull came out empty and the ball flew through it).
-fn static_shape_file(it: &Interp, name: &str) -> String {
+pub(crate) fn static_shape_file(it: &Interp, name: &str) -> String {
     let e = it.expand_filename(name);
     match name.strip_prefix("~/") {
         Some(rest) if it.find_file(&e).is_none() => format!("fps/{}", rest),
@@ -986,6 +993,9 @@ pub fn draw_view(it: &Interp, surf: &mut Surface, id: ObjId, rect: Rect) -> bool
     }
     let t_props = t0.elapsed();
     let quads = crate::particles::collect(it, &cam);
+    let fx_t0 = std::time::Instant::now();
+    let sprites = crate::fx::collect(it, &mut inner, &cam);
+    let fx_ms = fx_t0.elapsed().as_secs_f64() * 1000.0;
     let tq = std::time::Instant::now();
     let t_particles = t0.elapsed();
     inner.last_view = Some((cam, rect));
@@ -1014,6 +1024,9 @@ pub fn draw_view(it: &Interp, surf: &mut Surface, id: ObjId, rect: Rect) -> bool
     b.clear = [120, 160, 230];
     b.fog = *fog;
     b.light = *l;
+    if std::env::var_os("ORBZ_NOLAMPS").is_none() {
+        b.set_lamps(&crate::fx::lamps(it));
+    }
     // with the camera under the surface everything is seen through murky water
     let under = water.iter().any(|w| is_underwater(w, cam.xf.p));
     if under {
@@ -1054,6 +1067,11 @@ pub fn draw_view(it: &Interp, surf: &mut Surface, id: ObjId, rect: Rect) -> bool
     let n_shapes = b.triangles();
     let d_shapes = b.gpu_triangles().len();
     crate::particles::draw(&mut b, &quads);
+    let fx_t1 = std::time::Instant::now();
+    crate::fx::draw(&mut b, &sprites);
+    if std::env::var_os("ORBZ_FXTIME").is_some() && !sprites.is_empty() {
+        eprintln!("fxtime: {} sprites, collect {:.2} ms, queue {:.2} ms", sprites.len(), fx_ms, fx_t1.elapsed().as_secs_f64() * 1000.0);
+    }
     let n_particles = b.triangles();
     if let (Some((_, sb)), false) = (sky, under) {
         sb.draw(&mut b, it.sim_time);

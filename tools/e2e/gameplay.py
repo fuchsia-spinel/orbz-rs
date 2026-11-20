@@ -62,13 +62,15 @@ def main():
     a = ap.parse_args()
 
     ev = list(HELPERS)
-    ev += ['gpS("start"); echo("GP have star=" @ isObject(2018) @ " pu=" @ isObject(1998) @ " acc=" @ isObject(2004) @ " tele=" @ isObject(2001));']
-    ev += ['gpTry(2018, "6 0 0", 20);', "@wait 700", 'gpS("star"); echo("GP star hidden=" @ 2018.isHidden() @ " pts=" @ 2018.targetPoints);']
-    ev += ['gpTry(1998, "6 0 0", 20);', "@wait 700", 'gpS("powerup"); echo("GP powerup hidden=" @ 1998.isHidden());']
-    ev += ['gpTry(2004, "25 0 0", 30); echo("GP accel fwd=" @ MatrixMulVector(2004.getTransform(),"0 1 0") @ " power=" @ 2004.power @ " pos=" @ 2004.getPosition());']
+    # ids differ between builds (the GUI creates objects before the mission), so look the course objects up by group/name
+    ev += ['$gp::star = courseTargetHighRed; $gp::pu = powerups.getObject(0); $gp::acc = accelerators.getObject(0); $gp::tele = teleportal1;']
+    ev += ['gpS("start"); echo("GP have star=" @ isObject($gp::star) @ " pu=" @ isObject($gp::pu) @ " acc=" @ isObject($gp::acc) @ " tele=" @ isObject($gp::tele));']
+    ev += ['gpTry($gp::star, "6 0 0", 20);', "@wait 700", 'gpS("star"); echo("GP star hidden=" @ $gp::star.isHidden() @ " pts=" @ $gp::star.targetPoints);']
+    ev += ['gpTry($gp::pu, "6 0 0", 20);', "@wait 700", 'gpS("powerup"); echo("GP powerup hidden=" @ $gp::pu.isHidden());']
+    ev += ['gpTry($gp::acc, "25 0 0", 30); echo("GP accel fwd=" @ MatrixMulVector($gp::acc.getTransform(),"0 1 0") @ " power=" @ $gp::acc.power @ " pos=" @ $gp::acc.getPosition());']
     for i in range(14):
         ev += ["@wait 100", 'gpS("accel");']
-    ev += ['gpTry(2001, "25 0 0", 30); echo("GP tele linkpos=" @ 2001.link.getPosition() @ " linkfwd=" @ MatrixMulVector(2001.link.getTransform(),"0 1 0") @ " pos=" @ 2001.getPosition());']
+    ev += ['gpTry($gp::tele, "25 0 0", 30); echo("GP tele linkpos=" @ $gp::tele.link.getPosition() @ " linkfwd=" @ MatrixMulVector($gp::tele.link.getTransform(),"0 1 0") @ " pos=" @ $gp::tele.getPosition());']
     for i in range(16):
         ev += ["@wait 150", 'gpS("tele");']
     L = run(a.exe, a.game, 0, ev)
@@ -116,8 +118,9 @@ def main():
     # TSStatic collision
     ev = list(HELPERS)
     ev += ['function gpShot(%o,%dz,%dx,%dy){ %p=%o.position; %c=ClientGroup.getObject(0); %s=VectorAdd(%p,%dx SPC %dy SPC %dz); %c.Ball.setTransform(%s SPC "1 0 0 0"); %c.Ball.freeze(0); %c.Ball.setVelocity("40 0 0"); }']
-    ev += ['echo("GP have bld=" @ isObject(2065) @ " class=" @ 2065.getClassName() @ " pos=" @ 2065.position);']
-    ev += ['gpShot(2065,100,-85,-60);']
+    ev += ['for(%i=1990;%i<2200;%i++){ if(isObject(%i) && %i.getClassName() $= "TSStatic"){ $gp::bld = %i; break; } }']
+    ev += ['echo("GP have bld=" @ isObject($gp::bld) @ " class=" @ $gp::bld.getClassName() @ " pos=" @ $gp::bld.position);']
+    ev += ['gpShot($gp::bld,100,-85,-60);']
     for i in range(22):
         ev += ["@wait 60", 'gpS("b");']
     L = run(a.exe, a.game, 2, ev)
@@ -131,11 +134,12 @@ def main():
     # De-Magnetizer power-up does through applyMagneticForces(0)); only the first may be slowed down
     ev = list(HELPERS)
     ev += ['function gpMag(%m,%on,%tag){ %c=ClientGroup.getObject(0); %p=%m.getPosition(); %c.Ball.applyMagneticForces(%on); %c.Ball.setTransform(VectorAdd(%p,"-14 0 0") SPC "1 0 0 0"); %c.Ball.freeze(0); %c.Ball.setVelocity("25 0 0"); }']
-    ev += ['echo("GP have mag=" @ isObject(2077) @ " db=" @ 2077.getDataBlock().getName() @ " pos=" @ 2077.getPosition() @ " force=" @ 2077.magnetForce);']
-    ev += ['gpMag(2077,1,"on");']
+    ev += ['for(%i=1990;%i<2300;%i++){ if(isObject(%i) && %i.getClassName() $= "CourseTarget" && %i.getDataBlock().getName() $= "MagnetRepelTarget"){ $gp::mag = %i; break; } }']
+    ev += ['echo("GP have mag=" @ isObject($gp::mag) @ " db=" @ $gp::mag.getDataBlock().getName() @ " pos=" @ $gp::mag.getPosition() @ " force=" @ $gp::mag.magnetForce);']
+    ev += ['gpMag($gp::mag,1,"on");']
     for i in range(6):
         ev += ["@wait 80", 'gpS("on");']
-    ev += ['gpMag(2077,0,"off");']
+    ev += ['gpMag($gp::mag,0,"off");']
     for i in range(6):
         ev += ["@wait 80", 'gpS("off");']
     L = run(a.exe, a.game, 7, ev)

@@ -213,47 +213,91 @@ pub fn install(it: &mut Interp) {
         Value::from(play_profile(it, prof, pos) as f64)
     });
 
-    // sounds attached to an object, one per slot: a new sound in a slot replaces the old one
+    // sounds attached to an object, one per slot: a new sound in a slot replaces the old one. On a host the clients that
+    // have the object as a ghost are told too (their copy of the object plays it).
     it.register_method("SceneObject", "playAudio", |it, this, a| {
         let slot = num(a, 0) as i64;
-        let s = st(it);
-        if let Some(old) = s.slots.borrow_mut().remove(&(this, slot)) {
-            s.audio.lock().stop(old);
-        }
-        let Some(prof) = a.get(1) else { return Value::default() };
-        let Some(snd) = profile_sound(it, prof) else { return Value::default() };
-        let pos = render_xform(it, this).p;
-        let h = start(it, &snd, Some(pos));
-        if h != 0 {
-            s.slots.borrow_mut().insert((this, slot), h);
-            if snd.is_3d {
-                s.attached.borrow_mut().push((h, this));
-            }
-        }
+        crate::net::note_sound(it, this, slot, a.get(1));
+        play_on(it, this, slot, a.get(1));
         Value::default()
     });
     it.register_method("SceneObject", "stopAudio", |it, this, a| {
-        let s = st(it);
-        if let Some(old) = s.slots.borrow_mut().remove(&(this, num(a, 0) as i64)) {
-            s.audio.lock().stop(old);
-        }
+        let slot = num(a, 0) as i64;
+        crate::net::note_sound(it, this, slot, None);
+        stop_on(it, this, slot);
         Value::default()
     });
 
-    // GameConnection::play2D(profile) / play3D(profile, transform)
-    it.register_method("GameConnection", "play2D", |it, _, a| {
+    // GameConnection::play2D(profile) / play3D(profile, transform): a sound for that player only, so a remote
+    // player's is sent to that player's game instead of being played here
+    it.register_method("GameConnection", "play2D", |it, this, a| {
         if let Some(p) = a.first() {
+            if crate::net::send_sound(it, this, p, None) {
+                return Value::default();
+            }
             play_profile(it, p, None);
         }
         Value::default()
     });
-    it.register_method("GameConnection", "play3D", |it, _, a| {
+    it.register_method("GameConnection", "play3D", |it, this, a| {
         if let Some(p) = a.first() {
             let pos = a.get(1).and_then(|t| parse_v3(&t.as_string()));
+            if crate::net::send_sound(it, this, p, pos.map(|v| [v.x, v.y, v.z])) {
+                return Value::default();
+            }
             play_profile(it, p, pos);
         }
         Value::default()
     });
+}
+
+/// Starts `prof` on object `this`, in `slot`, replacing what the slot played (`playAudio`).
+pub fn play_on(it: &Interp, this: ObjId, slot: i64, prof: Option<&Value>) {
+    let s = st(it);
+    let old = s.slots.borrow_mut().remove(&(this, slot));
+    if let Some(old) = old {
+        s.audio.lock().stop(old);
+    }
+    let Some(prof) = prof else { return };
+    let Some(snd) = profile_sound(it, prof) else { return };
+    let pos = render_xform(it, this).p;
+    let h = start(it, &snd, Some(pos));
+    if h != 0 {
+        s.slots.borrow_mut().insert((this, slot), h);
+        if snd.is_3d {
+            s.attached.borrow_mut().push((h, this));
+        }
+    }
+}
+
+/// `stopAudio`.
+pub fn stop_on(it: &Interp, this: ObjId, slot: i64) {
+    let s = st(it);
+    let old = s.slots.borrow_mut().remove(&(this, slot));
+    if let Some(old) = old {
+        s.audio.lock().stop(old);
+    }
+}
+
+/// Whether the sound `playAudio` put in `slot` of `this` is still playing.
+#[cfg(test)]
+pub fn playing_on(it: &Interp, this: ObjId, slot: i64) -> bool {
+    let s = st(it);
+    let h = s.slots.borrow().get(&(this, slot)).copied();
+    h.map(|h| s.audio.lock().is_playing(h)).unwrap_or(false)
+}
+
+/// The loudest sample of the next 2048 frames of the mix (the voices advance as it is read).
+#[cfg(test)]
+pub fn peak_of_next_mix(it: &Interp) -> i32 {
+    let mut buf = vec![0i16; 2 * 2048];
+    st(it).audio.lock().render(&mut buf);
+    buf.iter().map(|v| (*v as i32).abs()).max().unwrap_or(0)
+}
+
+/// A one-shot sound that came over the network for this player (`play2D`/`play3D` on the host).
+pub fn play_here(it: &Interp, prof: &Value, pos: Option<[f32; 3]>) {
+    play_profile(it, prof, pos.map(|p| V3 { x: p[0], y: p[1], z: p[2] }));
 }
 
 /// Once per frame: the listener follows the camera, attached sounds follow their objects and the

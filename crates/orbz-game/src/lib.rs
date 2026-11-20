@@ -7,6 +7,7 @@ pub mod audio;
 pub mod ball;
 pub mod conn;
 pub mod hud;
+pub mod fx;
 pub mod input;
 pub mod misc;
 pub mod net;
@@ -29,6 +30,7 @@ pub fn install(it: &mut Interp) {
     input::install(it);
     ball::install(it);
     particles::install(it);
+    fx::install(it);
     hud::install(it);
     audio::install(it);
 }

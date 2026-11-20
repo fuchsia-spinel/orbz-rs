@@ -10,6 +10,7 @@ Differences from the old UDP-only master:
   The UDP socket accepts nothing but those replies.
 * the list is still addresses only; the game then pings the servers directly over UDP, as it always did.
 """
+import re
 import hashlib
 import hmac
 import logging
@@ -185,12 +186,13 @@ class MasterService:
     """Verbs on /v2/master (all need a login session)."""
 
     def __init__(self, cfg, registry, lock, verifier, throttle, clock=time.monotonic, nat=None, ticket_secret=None,
-                 rank_of=None, wall=time.time):
+                 rank_of=None, wall=time.time, on_join=None):
         self.cfg, self.reg, self.lock, self.verifier, self.th, self.clock = cfg, registry, lock, verifier, throttle, clock
         self.nat = nat
         self.ticket_secret = ticket_secret or secrets.token_bytes(32)
         self.rank_of = rank_of or (lambda pid, now: 0)
         self.wall = wall
+        self.on_join = on_join or (lambda host, player, now: None)    # the rank service keeps who joined whom
         self.last_verb = ""
 
     @staticmethod
@@ -366,6 +368,11 @@ class MasterService:
                     self._field(i.game_type), self._field(i.mission_type), self._field(x.get("mission_name", "")),
                     str(i.status), str(i.players), str(i.max_players), str(i.bots), str(i.cpu), str(e.rtt_ms),
                     self._field(x.get("info", ""))]
+        # after the entries (older clients stop reading there): "k" and then each game's host key (hex, or empty), so a
+        # browser that also finds the game on the LAN, or under another address, can tell it is the same game
+        if hits:
+            out.append("k")
+        out += [str(e.extra.get("host_key", "")) if re.fullmatch(r"[0-9a-f]{64}", str(e.extra.get("host_key", ""))) else "" for e in hits]
         return "^".join(out)
 
     def v_natinfo(self, f, ctx):
@@ -405,6 +412,7 @@ class MasterService:
                 return "0^%d" % exc.code
             self.verifier.send(self.nat.punch_packet(s), e.addr)
         log.info("punch: account %d -> %s:%d", ctx.session.player_id, e.addr[0], e.addr[1])
+        self.on_join(e.owner, ctx.session.player_id, ctx.now)
         key = e.extra.get("host_key", "")
         ticket = self.make_ticket(self.ticket_key(e.owner, e.addr), s.token, ctx.session.player_id,
                                   self.rank_of(ctx.session.player_id, ctx.now), ctx.session.name)
@@ -428,11 +436,14 @@ class MasterService:
         return body + "." + mac
 
     def v_ticketkey(self, f, ctx):
-        """ticketkey^port[^nonce] -> 1^keyHex : the key the host verifies join tickets with (its own listing only)"""
+        """ticketkey^port[^nonce] -> 1^keyHex^masterUnixTime : the key the host verifies join tickets with (its own listing only),
+        and the master's clock, which the tickets' expiry is in"""
         if not self._rate(ctx, "mkey", 30):
             return "0^9"
         with self.lock:
             e = self._own_entry(f, ctx)
             if e is None:
                 return "0^1"
-            return "1^" + self.ticket_key(e.owner, e.addr).hex()
+            # the master's own clock rides along: a host checks a ticket's expiry against it, so a host whose clock is
+            # wrong still accepts the joins the master brokers
+            return "1^%s^%d" % (self.ticket_key(e.owner, e.addr).hex(), int(self.wall()))

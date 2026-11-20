@@ -31,15 +31,35 @@ CREATE TABLE IF NOT EXISTS matches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL, crc TEXT NOT NULL, platform TEXT NOT NULL,
     duration INTEGER NOT NULL, rounds INTEGER NOT NULL, players INTEGER NOT NULL,
-    sig TEXT NOT NULL, ip TEXT NOT NULL, reporter INTEGER NOT NULL DEFAULT 0
+    sig TEXT NOT NULL, ip TEXT NOT NULL, reporter INTEGER NOT NULL DEFAULT 0, void INTEGER NOT NULL DEFAULT 0,
+    disputed INTEGER NOT NULL DEFAULT 0,       -- 1: a player saw other scores; 2: an administrator looked and kept the match
+    unrated INTEGER NOT NULL DEFAULT 0,        -- recorded, but it moved no ratings (a host's daily cap)
+    snapshot TEXT NOT NULL DEFAULT ''          -- the players' rows when it was voided, so that it can be restored
 );
 CREATE INDEX IF NOT EXISTS matches_sig ON matches (sig, ts);
+-- who the master brought into whose game (a brokered join, see master.v_punch): a result may only name players that were
+CREATE TABLE IF NOT EXISTS joins (
+    host INTEGER NOT NULL, player INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (host, player)
+);
 CREATE TABLE IF NOT EXISTS match_players (
     match_id INTEGER NOT NULL, player_id INTEGER NOT NULL, ts INTEGER NOT NULL,
     score INTEGER NOT NULL, targets INTEGER NOT NULL, win INTEGER NOT NULL,
     rating_delta REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS mp_player_ts ON match_players (player_id, ts);
+-- what the players of a game say the final scores were (rank.v_witness), kept briefly, and what came of comparing it with the host's result
+CREATE TABLE IF NOT EXISTS witness (
+    player INTEGER NOT NULL, host INTEGER NOT NULL, crc TEXT NOT NULL, ts INTEGER NOT NULL, scores TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT '', PRIMARY KEY (player, host, crc)
+);
+CREATE TABLE IF NOT EXISTS verdicts (
+    match_id INTEGER NOT NULL, player INTEGER NOT NULL, ok INTEGER NOT NULL, ip TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (match_id, player)
+);
+-- a player whose disagreement an administrator found wrong (the match was restored): too many and their word counts for less
+CREATE TABLE IF NOT EXISTS witness_strikes (
+    player INTEGER NOT NULL, match_id INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (player, match_id)
+);
 CREATE TABLE IF NOT EXISTS solo_scores (
     player_id INTEGER NOT NULL, challenge INTEGER NOT NULL, score INTEGER NOT NULL,
     ts INTEGER NOT NULL, PRIMARY KEY (player_id, challenge)
@@ -103,6 +123,14 @@ class Database:
                     pass
             self.conn.execute("PRAGMA foreign_keys = ON")
             self.conn.executescript(SCHEMA)
+            if "void" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(matches)").fetchall()]:
+                self.conn.execute("ALTER TABLE matches ADD COLUMN void INTEGER NOT NULL DEFAULT 0")
+            if "disputed" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(matches)").fetchall()]:
+                self.conn.execute("ALTER TABLE matches ADD COLUMN disputed INTEGER NOT NULL DEFAULT 0")
+            for table, col, decl in (("matches", "unrated", "INTEGER NOT NULL DEFAULT 0"), ("matches", "snapshot", "TEXT NOT NULL DEFAULT ''"),
+                                     ("witness", "ip", "TEXT NOT NULL DEFAULT ''"), ("verdicts", "ip", "TEXT NOT NULL DEFAULT ''")):
+                if col not in [r["name"] for r in self.conn.execute("PRAGMA table_info(%s)" % table).fetchall()]:
+                    self.conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, decl))
             if "targets" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(courses)").fetchall()]:
                 self.conn.execute("ALTER TABLE courses ADD COLUMN targets INTEGER")
             # course names imported by an earlier version kept the script's quoting (Frickin\' Freezin\')

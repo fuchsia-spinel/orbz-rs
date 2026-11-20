@@ -136,7 +136,7 @@ single-player game sees.
   it takes the host's state for that tick and replays the physics up to the present. What the player sees before and after is
   the same; the difference is a correction that melts away in about 0.1 s (more than 15 m is a teleport and is just taken).
   A shot the host refuses is dropped after about a second. `$Pref::Client::Predict = 0` (or `ORBZ_NO_PREDICT=1`) turns it off.
-  The host sends which ball is the player's (`S_OWNBALL`); protocol 3.
+  The host sends which ball is the player's (`S_OWNBALL`). Protocol 5 (the per-tick ball record has its `events` byte, `S_SOUND` carries sounds and now a host timestamp, and `S_MOVES_FULL` also goes out empty as a clock heartbeat); a build with another protocol is refused at connect.
 * Datagrams with ball records are cut at 900 bytes (the transport refuses more than 1000, which used to drop updates silently
   when many balls moved at once).
 
@@ -144,14 +144,129 @@ single-player game sees.
 * Not run on Windows or on a real network: only loopback and the Python master on this machine, and the master only over
   plain HTTP (the TLS client is not compiled in the sandbox). A symmetric NAT on both sides
   still needs the relay.
-* One-shot effects (sounds, particle bursts tied to a script event on the host) are not sent; what is ghosted looks right but a
-  client hears fewer sounds than the host.
-* The client trusts the host with its game state, and the host trusts the client with its aim and the commands the scripts
-  allow (rate-limited); there is no cheat detection beyond that. A host can still lie about results it posts (it runs the
-  game); the ticket stops a *player* from posing as another account, not a host from inventing a match.
-* The ticket is checked against the host's clock: it lives five minutes (`ticket_ttl`) and the host allows ten minutes more, so a
-  host whose clock is ahead of the master's by more than about fifteen minutes refuses every brokered join.
+* Sounds and target effects the host's scripts start are sent (see "Other players' orbs and effects on a client"). Every
+  sound goes reliably and in order, so none is lost on a lossy link and a loop is neither lost nor left running. A per-player
+  one-shot carries the host's time; a client drops it when it arrives more than 1.5 s late (a sound that old is noise, not
+  feedback), so a stall does not replay a burst of old effects.
+* **Cheating and trust.** A host runs the game, so what a client sees is the host's word, and a host can post a *result* of its
+  own. Nothing in the game itself can prove otherwise (that would need every client to re-run the whole simulation); what limits
+  it is on the rank server, in layers:
+  * the ticket stops a *player* from posing as another account; a result may only name players the master really brokered into
+    the reporter's game (`joins`, failure code 8); every score is under the ceilings the server computes from the course; an
+    administrator can void a match (Matches page) and restore it.
+  * **Witness reports.** At the end of a match every joined client that is not the host sends the scores *it saw* (verb `witness`,
+    `rankServer::postWitness`, called from `clientMatchOver`; not in solo play, as host, or with a bot). The server compares them
+    with the host's result by player name when the result arrives (or when the witness arrives later, within
+    `witness_window_seconds`). A result that a witness contradicts is marked *disputed* (shown on the Matches page with what each
+    side said). It is taken back by itself only when at least `witness_void_min_disagreeing` (default 2) *independent* players
+    contradict it and outnumber those who agree: independent means one voice per network address, never the host's own address,
+    and not a player whose disagreements an administrator has overturned `witness_strike_limit` times within
+    `witness_strike_days`. With one voice it is only flagged. Witnesses are rate-limited per account
+    (`witness_per_account_per_min`) and a witness row is dropped after an hour.
+  * **Restore.** A void (by hand or by the witnesses) keeps a snapshot of the players' rows. *Restore* on the Matches page puts
+    the records and ratings back exactly, marks the match "looked at by an administrator" so it is not taken back again, and gives
+    each player who disagreed a strike. Matches voided before this existed cannot be restored.
+  * **A limit on what a lying host can give.** Within 24 hours, one host's games may give one account at most
+    `rating_gain_cap_per_host_per_day` rating points (default 320; 0 = off). A match that would go over is still recorded (scores,
+    records) but moves no ratings, and is marked on the page. This bounds what a host that shows its clients the same false scores
+    it posts (so nobody witnesses anything else), or two friends passing wins to each other, can gain.
+  * **Hosts worth a look.** The Matches page lists hosts that in `host_flag_days` days won at least `host_flag_win_percent` % of
+    their own matches (with at least `host_flag_min_matches`), had `host_flag_disputed` disputed matches, or hit the daily cap
+    `host_flag_unrated` times.
+  **What remains, honestly:** a host that lies consistently is *not detected* automatically, only limited and listed; two
+  colluding players on different addresses can still void an honest match in a game of three or more until an administrator
+  restores it (and then they are struck); within the cap, high-but-possible scores against real joined victims are accepted;
+  and the clients still trust the host's game state. The witness logic is tested against the Python server and the real binary's
+  script flow, not against real players.
+* **A hostile host and the client.** What a host can make a client do is limited on the client's side: only the classes the game
+  ghosts are created from a host's ghost list (never a script class), datablocks must be `...Data` classes with short names, a host
+  can make a client hold at most 40,000 objects, and file names that come from a host or a mission (`FoliageFile`, a shape or
+  sound file) cannot lead out of the game's folders: `..`, drive letters and absolute names outside them open nothing, and
+  writes by scripts stay under the first game folder. A test damages every kind of packet a real join produces (bit flips,
+  truncation, maximal lengths, noise) 6000 times in each direction (`ORBZ_FUZZ_ROUNDS=300000` for a long run) and requires that
+  neither the client nor the host panics, and that the client does not fill up with objects. Commands a host sends to a client
+  (`commandToClient`) still call that client's own `clientCmd...` functions by design; the scripts do not `eval` them.
+* The ticket is checked against the master's clock, not the host's: when a host asks for its key (`ticketkey`) the master
+  also says what time it is (`1^key^masterTime`), the host keeps the difference and applies it to the ticket's expiry. A host
+  whose clock is wrong, in either direction, still accepts brokered joins (a master too old to say the time gives the old
+  behaviour: the host's own clock with ten minutes of slack).
 * A host that really changes its key (new install) has to be forgotten by removing its `$pref::KnownHost_...` entry.
+
+## Other players' orbs and effects on a client
+
+* **The shot's lift.** `GameConnection::shootBall` puts the ball at the aiming camera (up to 5 m above where it lay,
+  `ball::aim_from`) and launches it from there; the host's physics really starts there. A client shows another player's orb
+  rising into the flight over 160 ms from where it lay (`objs::launch_offset`) instead of snapping up. Only a lift of 0.2..5 m
+  straight up is treated that way; a teleportal or a return to the start is still instant.
+* **The tick clock.** The client draws the host's motion about 1.5 ticks late from a clock that follows the arrival of tick
+  datagrams (`advance_phase`). A datagram of pure placements (the ball being put at the camera, no motion in it) no longer moves
+  that clock, which used to put it a fraction of a tick out at the start of every shot and take seconds to recover (stalls and
+  lurches). The host's half-second full snapshot is skipped for a ghost whose datagrams are arriving (it is only a repair) so it
+  can no longer jolt a ball in flight.
+* **Particles.** Trails, dust and splashes read the ball's velocity and flags, which a client fills in for ghost balls from
+  the host's record (and from its own prediction for its own ball). Each per-tick ball record also carries what the host's
+  physics did on that tick (touched the terrain, crossed the water surface, went in: `BallRec.events`). A client queues these per
+  ghost (`objs::BallEvents`) and lets them off when the drawing reaches that sample, so dust and splashes come when the orb is
+  seen to land, not when the datagram happens to arrive (about 1.5 ticks early), and exactly the ticks the host's physics
+  flagged make them (a building does not make dust on either side). A ghost's trail follows where it is drawn, not the newest
+  sample. A target's ambient and hit emitters are switched on by host scripts, so `S_FX` carries those switches to every
+  client that has the ghost (and a joining client is told which targets already have their ambient emitter on).
+* **Sounds.** The scripts that make sounds run only on the host, so `S_SOUND` (datagrams: a lost sound is not resent) carries
+  them: `playAudio`/`stopAudio` on an object go to every client that has the object as a ghost, which plays it on its copy (same
+  slot, so a new sound replaces the old, and it follows the ghost); `play2D`/`play3D` on a remote player's connection go to that
+  player only and are no longer played on the host. The profile travels as its datablock name. A sound whose profile the
+  client does not have is dropped there.
+
+## Scenery effects (`crates/orbz-game/src/fx.rs`)
+
+A mission can place grass and weeds, sun and lamp flares, snow and storms. They are ghosted like any scene object
+(`fxFoliageReplicator`, `fxSunLight`, `fxLightDB`/`fxLight`, `Precipitation`, `Lightning`; their datablocks `fxLightData` and
+`PrecipitationData` travel with the others), and every client draws them from the fields it has, so a client sees what
+single-player sees. They are camera-facing sprites drawn after the particles; none of it touches the physics.
+
+* **Foliage.** Blades are placed once, from the object's `Seed`, in the ring between `InnerRadius*` and `OuterRadius*`, with up to
+  `FoliageRetries` tries per blade, on the terrain height (grass: `AllowOnTerrain`) or on the sea bed below a water block
+  (seaweed: `AllowOnWater`), within `AllowedTerrainSlope`. The same mission gives the same blades on every machine, but not the
+  same ones the original engine's random generator picked (this is not that generator). They sway when `SwayOn`, fade out at
+  `ViewDistance`. Blades nearer than `ViewClosest` are not drawn and fade in over `FadeInRegion`; `SwayMagFront` makes the
+  blade look shorter and longer as it nods towards the viewer, `SwaySync` sways all in step, and `LightOn` (no pack sets it)
+  pulses the brightness between `MinLuminance` and `MaxLuminance` over `lightTime`. Not done: `AllowOnInteriors` and
+  `AllowOnStatics` (no pack sets either: all 55 placements have both at 0, which is what is done), `AlphaCutoff` (a fixed 0.5
+  cut-out is used), `UseCulling` (a speed-up only; blades are culled by distance anyway).
+* **Flares.** `fxSunLight` is a corona in the sun's direction (`SunAzimuth`/`SunElevation`); `fxLightDB` shows its datablock's
+  flare at the lamp. **Lamp light:** an `fxLight` with `LightOn` and a `radius` also adds light to whatever is within the radius
+  (only wintersCrown, 7 lamps). It is done per pixel in both renderers from the pixel's distance to the lamp (software
+  `raster.rs`, GPU fragment shader with four lamp slots; the four nearest lamps of the frame are used), so terrain, interiors and
+  shapes get it alike, with a smooth falloff. A lamp brings a surface up to its own colour and no further (like any lit surface), its
+  colour is the datablock's `Colour` and its strength follows `Brightness` (the missions' 50 and 200 both mean "full").
+  There is no surface normal in the calculation (no shading from the angle) and no shadows. `ORBZ_NOLAMPS=1` turns it off.
+* **Snow.** `Precipitation` with the snow datablock: up to `percentage * maxNumDrops` flakes in a box round the camera, one
+  cell of the flake sheet each, drifting sideways at `offsetSpeed` metres a second. Rain (`type 0`, falling streaks) is implemented
+  and unit tested, but no pack has a rain datablock, so it has never been seen in a real mission. Both splash where they land:
+  rain as flat rings that widen and fade (on the water's surface over water), snow as small puffs, up to 140 spots within 26 m
+  of the camera on the terrain; `splashes = 0` on the object turns them off (a name of this port, not the original's).
+* **Storms.** `Lightning`: `strikesPerMinute` bolts (at least 520 ms apart) from the top of the storm box to the ground, a
+  zig-zag line with a glow, lit for 0.42 s, a flash of the screen, the crack at the strike and the thunder after the sound's
+  travel time (340 m/s, the `thunderCrash` profiles). Strikes are computed from the *host's* clock: the client estimates it
+  from the `host_time` in `S_MOVES`/`S_MOVES_FULL` (an empty `S_MOVES_FULL` is sent as a heartbeat when nothing moves), so every
+  player sees the same bolt at the same moment even when their own clocks differ (tested with a skewed client clock). With
+  `chanceToHitTarget` a bolt may pick a target shape within `strikeRadius`; `useFog 0` bolts are drawn without fog. Scripts can call
+  `strikeRandomPoint()`, `strikeObject(%obj)` (at the object's position when called; no damage, the game has none) and
+  `warningFlashes()` (three dim flashes, no bolt) on the host; they are written into a field of the storm (`_strikes`, with the
+  host's time) that goes to clients with the object, so everyone sees them at the same moment. No mission or script of the game
+  calls them, so these are tested but have not been seen in a real game.
+* **Fog.** Light that is added to the picture (flares, bolts, glows of shapes) now fades out in fog in both renderers instead of
+  turning into the fog colour; a storm's bolts and the sun are brightened to make up for the haze (the original storm has fog off).
+* **Foliage random numbers.** Blade positions come from the object's `Seed` with this port's own hash, so the same mission gives
+  the same blades on every machine, but not the ones the original picked (its generator is not known and could not be checked).
+* **Verified:** unit tests (placement, switches, view distance, foliage nod/fade/pulse, snow, snow wind, splashes, rain, sun
+  direction, lamp datablock, lamp light in the software renderer, storm timing, sync under clock skew, flash, target strikes,
+  script strikes and warnings and their replication, determinism, ghost replication, the fog rule), a real two-process host +
+  client sweep that shows the same ghost counts for these classes on both sides, and renders with the real binary. The GPU path
+  was run once here, through Mesa's software OpenGL (`llvmpipe`), on the lamp mission: the lamp light matches the software
+  renderer (mean difference from the software picture the same as with lamps off). **Not verified:** the GPU path on a real graphics
+  card (driver differences, speed at 2560x1080), a client in a live network game, and how any of it compares with the original
+  engine side by side.
 
 ## A bug this found
 `$Sim::Time` (the simulation clock in seconds) was never set by the script interpreter, so a match's duration came out 0 and the

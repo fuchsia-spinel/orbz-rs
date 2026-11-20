@@ -36,7 +36,7 @@ use torquescript::{Interp, ObjId, Value};
 
 /// Ghost ids start here (the interpreter's own counters stay far below).
 pub const GHOST_BASE: ObjId = 0x4000_0000;
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 5;
 
 pub mod predict;
 pub const fn ghost_id(host: ObjId) -> ObjId {
@@ -58,11 +58,28 @@ const S_FIELDS: u8 = 0x42;
 const S_PROPS: u8 = 0x43;
 const S_MOVES_FULL: u8 = 0x44;
 const S_MOVES: u8 = 0x50;
+/// A ghost that has had no per-tick datagram for this long takes the host's periodic full snapshot (a lost-datagram repair).
+const FULL_REPAIR_AFTER_MS: u64 = 300;
 const S_CAM: u8 = 0x60;
 const S_CAM_FORCE: u8 = 0x61;
 const S_CONTROL: u8 = 0x62;
 const S_OWNBALL: u8 = 0x63;
+/// A sound: first byte what (see `SND_*`). Object sounds are sent only to clients that have the object as a ghost, reliably (a
+/// lost stop would leave a loop going); the per-player ones (`play2D`/`play3D`) to that one player as datagrams: a lost
+/// one-shot is not worth a resend.
 const S_SOUND: u8 = 0x70;
+const SND_PLAY_ON: u8 = 0; // id, slot, profile name
+const SND_STOP_ON: u8 = 1; // id, slot
+const SND_PLAY_2D: u8 = 2; // profile name, host time
+const SND_PLAY_3D: u8 = 3; // profile name, x y z, host time
+/// a sound for one player that arrives this much later than it was made is not played (it would be a sound from the past)
+const SOUND_STALE_MS: u64 = 1500;
+/// A target's emitter switched on or off by the host's scripts: id, then what (see `FX_*`).
+const S_FX: u8 = 0x71;
+const FX_AMBIENT_ON: u8 = 1;
+const FX_AMBIENT_OFF: u8 = 2;
+const FX_HIT_ON: u8 = 3;
+const FX_HIT_OFF: u8 = 4;
 const C_CMD: u8 = 0x10;
 const C_AIM: u8 = 0x11;
 
@@ -77,6 +94,8 @@ pub struct Out {
 const GHOSTED: &[&str] = &[
     "terrainblock", "interiorinstance", "sky", "waterblock", "tsstatic", "coursetarget", "sun", "staticshape", "item", "ball", "particleemitternode",
     "audioemitter", "missionarea",
+    // what the mission puts in the scene besides shapes: grass and weeds, sun and lamp flares, snow, storms
+    "fxfoliagereplicator", "fxsunlight", "fxlightdb", "fxlight", "precipitation", "lightning",
 ];
 const MAX_DATAGRAM_MOVES: usize = 14;
 /// the transport refuses unreliable messages over 1000 bytes: the records of one datagram stay under this
@@ -87,6 +106,8 @@ const AIM_EVERY_MS: u64 = 16;
 const AIM_REFRESH_MS: u64 = 250;
 const MAX_CMD_ARGS: usize = 24;
 const MAX_ARG_LEN: usize = 4096;
+/// The most objects a host can have this machine hold at once (a real mission has a few thousand).
+const MAX_OBJECTS: usize = 40_000;
 const CMDS_PER_SECOND: f64 = 400.0;
 
 // ------------------------------------------------------------------------------------------------------ state
@@ -96,6 +117,10 @@ pub struct Mp(pub RefCell<MpInner>);
 pub struct MpInner {
     pub out: Vec<Out>,
     // ---- hosting
+    /// emitter switches the scripts made since the last sync, for every client (see `note_fx`)
+    fx: Vec<(ObjId, u8)>,
+    /// `playAudio`/`stopAudio` calls the scripts made since the last sync: object, slot, profile name (None to stop)
+    sounds: Vec<(ObjId, i64, Option<String>)>,
     peers: HashMap<u32, HostPeer>,
     conn_peer: HashMap<ObjId, u32>,
     move_seq: u32,
@@ -167,6 +192,8 @@ struct BallRec {
     /// the ball's `setVelocity` counter and the ticks it has moved since (see `ball::BallState`)
     impulse: u8,
     k: u32,
+    /// what the tick's physics did: bit 0 touched ground or a building, 1 crossed the water surface, 2 and went in
+    events: u8,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -337,6 +364,7 @@ fn put_move(w: &mut Wr, m: &MoveRec) {
         w.u8(b.flags);
         w.u8(b.impulse);
         w.u32(b.k);
+        w.u8(b.events);
     }
 }
 
@@ -345,7 +373,7 @@ fn get_move(r: &mut Rd) -> Option<MoveRec> {
     let xf = get_xf(r)?;
     let prev = if flags & 1 != 0 { Some(get_v3(r)?) } else { None };
     let spin = if flags & 2 != 0 { Some(SpinRec { prev: get_mat(r)?, cur: get_mat(r)?, omega: get_v3(r)? }) } else { None };
-    let ball = if flags & 4 != 0 { Some(BallRec { vel: get_v3(r)?, flags: r.u8()?, impulse: r.u8()?, k: r.u32()? }) } else { None };
+    let ball = if flags & 4 != 0 { Some(BallRec { vel: get_v3(r)?, flags: r.u8()?, impulse: r.u8()?, k: r.u32()?, events: r.u8()? }) } else { None };
     Some(MoveRec { xf, prev, spin, ball })
 }
 
@@ -399,6 +427,7 @@ fn ball_rec_of(it: &Interp, id: ObjId) -> BallRec {
         flags: (s.frozen as u8) | ((s.sticky as u8) << 1) | ((s.heavy as u8) << 2) | ((s.buoyant as u8) << 3) | ((s.magnetic as u8) << 4) | ((s.stopped as u8) << 5) | ((s.stuck as u8) << 6) | ((s.under_water as u8) << 7),
         impulse: s.impulse,
         k: s.k,
+        events: (s.terrain_contact as u8) | ((s.water_event.is_some() as u8) << 1) | (((s.water_event == Some(true)) as u8) << 2),
     })
 }
 
@@ -776,9 +805,123 @@ pub fn host_tick(it: &mut Interp) {
         }
         m.peers.keys().copied().collect()
     };
-    for p in ids {
+    for &p in &ids {
         host_sync_peer(it, p, false);
     }
+    // what the scripts switched on or off on a target since the last sync goes to every client that has that ghost
+    let (fx, sounds) = {
+        let m = mp(it);
+        let mut m = m.0.borrow_mut();
+        (std::mem::take(&mut m.fx), std::mem::take(&mut m.sounds))
+    };
+    if fx.is_empty() && sounds.is_empty() {
+        return;
+    }
+    let m = mp(it);
+    let mut m = m.0.borrow_mut();
+    let mut out = Vec::new();
+    for p in ids {
+        let Some(hp) = m.peers.get(&p) else { continue };
+        for &(id, kind) in &fx {
+            if hp.ghosts.contains_key(&id) {
+                let mut w = Wr::new(S_FX);
+                w.u32(id);
+                w.u8(kind);
+                out.push(Out { peer: p, reliable: true, data: w.0 });
+            }
+        }
+        for (id, slot, name) in &sounds {
+            if !hp.ghosts.contains_key(id) {
+                continue;
+            }
+            let mut w = Wr::new(S_SOUND);
+            match name {
+                Some(n) => {
+                    w.u8(SND_PLAY_ON);
+                    w.u32(*id);
+                    w.u8(*slot as u8);
+                    w.str(n);
+                }
+                None => {
+                    w.u8(SND_STOP_ON);
+                    w.u32(*id);
+                    w.u8(*slot as u8);
+                }
+            }
+            // reliable and in order with the other messages: a lost stop would leave a looping sound going for good, and a
+            // late play after its stop would start one
+            out.push(Out { peer: p, reliable: true, data: w.0 });
+        }
+    }
+    m.out.extend(out);
+}
+
+/// The name a client knows an `AudioProfile` datablock by (the scripts pass a name or an id).
+fn profile_name(it: &Interp, prof: &Value) -> Option<String> {
+    let id = it.find_object(prof)?;
+    it.object_name(id).map(|n| n.to_string())
+}
+
+/// A script started or stopped (`prof` None) a sound on an object (`playAudio`, `stopAudio`): the clients that have the
+/// object as a ghost play it on their copy, since the scripts that make the sounds run only on the host.
+pub fn note_sound(it: &Interp, id: ObjId, slot: i64, prof: Option<&Value>) {
+    let Some(m) = try_mp(it) else { return };
+    if is_ghost(id) || m.0.borrow().peers.is_empty() || !it.objects.get(&id).map(|o| ghostable(&o.class.to_ascii_lowercase())).unwrap_or(false) {
+        return;
+    }
+    let name = match prof {
+        Some(p) => match profile_name(it, p) {
+            Some(n) => Some(n),
+            None => return, // a sound that cannot be found here cannot be found there either
+        },
+        None => None,
+    };
+    m.0.borrow_mut().sounds.push((id, slot, name));
+}
+
+/// `play2D`/`play3D` on a connection: for a remote player the sound goes to that player's game. False for the host's own
+/// player (the caller plays it here).
+pub fn send_sound(it: &Interp, conn: ObjId, prof: &Value, pos: Option<[f32; 3]>) -> bool {
+    let Some(m) = try_mp(it) else { return false };
+    let Some(peer) = m.0.borrow().conn_peer.get(&conn).copied() else { return false };
+    if let Some(name) = profile_name(it, prof) {
+        let mut w = Wr::new(S_SOUND);
+        match pos {
+            Some(p) => {
+                w.u8(SND_PLAY_3D);
+                w.str(&name);
+                for v in p {
+                    w.f32(v);
+                }
+            }
+            None => {
+                w.u8(SND_PLAY_2D);
+                w.str(&name);
+            }
+        }
+        w.u32(it.sim_time as u32);
+        // reliable, so a lost datagram does not lose the sound (a message the player's score or a power-up depends on); a
+        // retransmission that comes too late is dropped by the client (`SOUND_STALE_MS`), so nothing plays out of its time
+        m.0.borrow_mut().out.push(Out { peer, reliable: true, data: w.0 });
+    }
+    true
+}
+
+/// A script switched a target's ambient or hit emitter on or off (`CourseTarget::activateAmbientEmitter`,
+/// `activateHitEmitter`): the clients' targets are ghosts whose scripts never run, so they are told.
+pub fn note_fx(it: &Interp, id: ObjId, ambient: bool, on: bool) {
+    let Some(m) = try_mp(it) else { return };
+    let mut m = m.0.borrow_mut();
+    if m.peers.is_empty() {
+        return;
+    }
+    let kind = match (ambient, on) {
+        (true, true) => FX_AMBIENT_ON,
+        (true, false) => FX_AMBIENT_OFF,
+        (false, true) => FX_HIT_ON,
+        (false, false) => FX_HIT_OFF,
+    };
+    m.fx.push((id, kind));
 }
 
 fn control_of(it: &Interp, conn: ObjId) -> Option<ObjId> {
@@ -827,6 +970,7 @@ fn host_sync_peer(it: &Interp, peer: u32, full_snapshot: bool) {
     // new
     let mut news = Wr(Vec::new());
     let mut n_new = 0u16;
+    let mut late_fx: Vec<ObjId> = Vec::new();
     let flush_new = |news: &mut Wr, n: &mut u16, out: &mut Vec<Out>| {
         if *n > 0 {
             let mut m = Wr::new(S_GHOSTS_NEW);
@@ -844,6 +988,9 @@ fn host_sync_peer(it: &Interp, peer: u32, full_snapshot: bool) {
         }
         put_new_ghost(&mut news, it, id, now);
         n_new += 1;
+        if crate::particles::ambient_on(it, id) {
+            late_fx.push(id);
+        }
         let is_ball = class_lc(it, id) == "ball";
         hp.ghosts.insert(id, GhostRec { fields_hash: fields_hash(it, id), mv: move_of(it, id), props: props_of(it, id, is_ball), moved: false });
         if news.len() > 30_000 {
@@ -851,6 +998,12 @@ fn host_sync_peer(it: &Interp, peer: u32, full_snapshot: bool) {
         }
     }
     flush_new(&mut news, &mut n_new, &mut out);
+    for id in late_fx {
+        let mut w = Wr::new(S_FX);
+        w.u32(id);
+        w.u8(FX_AMBIENT_ON);
+        out.push(Out { peer, reliable: true, data: w.0 });
+    }
     // gone
     let want_set: HashSet<ObjId> = want.iter().copied().collect();
     let gone: Vec<ObjId> = hp.ghosts.keys().copied().filter(|i| !want_set.contains(i)).collect();
@@ -929,7 +1082,11 @@ fn host_sync_peer(it: &Interp, peer: u32, full_snapshot: bool) {
     // ... and in full on the reliable stream every half second, for what a lost datagram left behind
     if send_full {
         let all: Vec<(ObjId, MoveRec)> = want.iter().filter(|i| hp.ghosts.get(i).map_or(false, |g| g.moved)).map(|i| (*i, hp.ghosts[i].mv.clone())).collect();
-        for chunk in all.chunks(40) {
+        // with nothing moving there is nothing to repair, but the message also carries the host's clock (a storm's
+        // strikes are timed from it), so an empty one still goes
+        let empty: [(ObjId, MoveRec); 0] = [];
+        let chunks: Vec<&[(ObjId, MoveRec)]> = if all.is_empty() { vec![&empty[..]] } else { all.chunks(40).collect() };
+        for chunk in chunks {
             let mut w = Wr::new(S_MOVES_FULL);
             w.u32(now as u32);
             w.u16(chunk.len() as u16);
@@ -1110,7 +1267,7 @@ fn apply_aim(it: &Interp, peer: u32, seq: u32, epoch: u32, yaw: f32, pitch: f32)
 
 // ------------------------------------------------------------------------------------------------------ client
 pub fn is_client(it: &Interp) -> bool {
-    mp(it).0.borrow().client.is_some()
+    try_mp(it).is_some_and(|m| m.0.borrow().client.is_some())
 }
 
 /// The hello a client sends with its handshake: what `connect(address, password, name, id, rank)` carried, and the
@@ -1196,6 +1353,8 @@ fn drop_ghost(it: &mut Interp, gid: ObjId) {
     b.skins.remove(&gid);
     b.pred.remove(&gid);
     b.prev2_pos.remove(&gid);
+    b.launch.remove(&gid);
+    b.dg_at.remove(&gid);
 }
 
 /// `commandToServer` from a remote client.
@@ -1354,6 +1513,11 @@ pub fn client_receive(it: &mut Interp, data: &[u8], reliable: bool) {
         }
         S_MOVES => {
             let (Some(seq), Some(host_time), Some(n)) = (r.u32(), r.u32(), r.u8()) else { return };
+            let mut recs = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                let (Some(id), Some(mv)) = (r.u32(), get_move(&mut r)) else { break };
+                recs.push((id, mv));
+            }
             {
                 let m = mp(it);
                 let mut m = m.0.borrow_mut();
@@ -1363,11 +1527,18 @@ pub fn client_receive(it: &mut Interp, data: &[u8], reliable: bool) {
                 }
                 c.last_move_seq = seq;
                 c.last_move_at = it.sim_time;
-                c.move_phase = Some(advance_phase(c.move_phase, it.sim_time as f64, host_time, seq));
+                // A datagram of pure placements (a ball put somewhere by a script: no motion in it) is not one of the host's
+                // physics ticks: it must not move the tick clock, or every shot would start with the clock a fraction of a
+                // tick out (the ball is put at the aiming camera a moment before the tick that launches it) and take
+                // seconds to recover. It still takes a number, which is passed over.
+                if recs.iter().any(|(_, mv)| mv.prev.is_some()) || recs.is_empty() {
+                    c.move_phase = Some(advance_phase(c.move_phase, it.sim_time as f64, host_time, seq));
+                } else if let Some(ph) = c.move_phase.as_mut() {
+                    ph.2 = seq;
+                }
             }
             note_host_time(it, host_time as u64);
-            for _ in 0..n {
-                let (Some(id), Some(mv)) = (r.u32(), get_move(&mut r)) else { return };
+            for (id, mv) in recs {
                 if id < GHOST_BASE {
                     apply_move(it, ghost_id(id), &mv, true);
                 }
@@ -1407,7 +1578,55 @@ pub fn client_receive(it: &mut Interp, data: &[u8], reliable: bool) {
                 }
             }
         }
-        S_SOUND => {}
+        S_SOUND => {
+            let Some(kind) = r.u8() else { return };
+            match kind {
+                SND_PLAY_ON | SND_STOP_ON => {
+                    let (Some(id), Some(slot)) = (r.u32(), r.u8()) else { return };
+                    if id >= GHOST_BASE {
+                        return;
+                    }
+                    let gid = ghost_id(id);
+                    if !it.objects.contains_key(&gid) {
+                        return;
+                    }
+                    if kind == SND_STOP_ON {
+                        crate::audio::stop_on(it, gid, slot as i8 as i64);
+                    } else if let Some(name) = r.str() {
+                        crate::audio::play_on(it, gid, slot as i8 as i64, Some(&Value::from(name.as_str())));
+                    }
+                }
+                SND_PLAY_2D => {
+                    if let Some(name) = r.str() {
+                        if !sound_is_stale(it, r.u32()) {
+                            crate::audio::play_here(it, &Value::from(name.as_str()), None);
+                        }
+                    }
+                }
+                SND_PLAY_3D => {
+                    let Some(name) = r.str() else { return };
+                    let (Some(x), Some(y), Some(z)) = (r.f32(), r.f32(), r.f32()) else { return };
+                    if !sound_is_stale(it, r.u32()) {
+                        crate::audio::play_here(it, &Value::from(name.as_str()), Some([x, y, z]));
+                    }
+                }
+                _ => {}
+            }
+        }
+        S_FX => {
+            let (Some(id), Some(kind)) = (r.u32(), r.u8()) else { return };
+            if id >= GHOST_BASE {
+                return;
+            }
+            let gid = ghost_id(id);
+            match kind {
+                FX_AMBIENT_ON => crate::particles::set_ambient(it, gid, true),
+                FX_AMBIENT_OFF => crate::particles::set_ambient(it, gid, false),
+                FX_HIT_ON => crate::particles::hit_emitter(it, gid, true),
+                FX_HIT_OFF => crate::particles::hit_emitter(it, gid, false),
+                _ => {}
+            }
+        }
         _ => {}
     }
     let _ = reliable;
@@ -1435,6 +1654,32 @@ pub fn advance_phase(phase: Option<(f64, u32, u32)>, arrival: f64, host_time: u3
     (expected + 0.08 * (arrival - expected), host_time, seq)
 }
 
+/// Whether a sound the host made at `made` (its clock, ms) is too old to play now. A client that has not yet learnt the host's
+/// clock plays everything.
+fn sound_is_stale(it: &Interp, made: Option<u32>) -> bool {
+    let Some(made) = made else { return false };
+    let known = try_mp(it).is_some_and(|m| m.0.borrow().client.as_ref().is_some_and(|c| c.host_time_at != 0));
+    if !known {
+        return false;
+    }
+    let now = world_time(it) as u32;
+    // the difference as a signed 32-bit number, so a wrap of the clock does not matter
+    (now.wrapping_sub(made) as i32) as i64 > SOUND_STALE_MS as i64
+}
+
+/// The clock the host's scenery runs on (a storm's strikes): the host's own simulation time, as a client estimates it from the
+/// ticks it receives, and this machine's time where there is no host.
+pub fn world_time(it: &Interp) -> u64 {
+    if let Some(m) = try_mp(it) {
+        if let Some(c) = m.0.borrow().client.as_ref() {
+            if c.host_time_at != 0 {
+                return c.host_time + it.sim_time.saturating_sub(c.host_time_at);
+            }
+        }
+    }
+    it.sim_time
+}
+
 fn note_host_time(it: &Interp, host_time: u64) {
     if let Some(c) = mp(it).0.borrow_mut().client.as_mut() {
         c.host_time = host_time;
@@ -1446,7 +1691,8 @@ fn apply_datablocks(it: &mut Interp, r: &mut Rd) {
     let Some(n) = r.u16() else { return };
     for _ in 0..n {
         let (Some(class), Some(name), Some(fields)) = (r.str(), r.str(), get_fields(r)) else { return };
-        if name.is_empty() || class.is_empty() {
+        // a datablock is a `...Data` class with a plain name; what else a host names is not made on this machine
+        if name.is_empty() || name.len() > 64 || class.len() > 64 || !class.to_ascii_lowercase().ends_with("data") || it.objects.len() >= MAX_OBJECTS {
             continue;
         }
         let id = match it.find_object_str(&name) {
@@ -1482,6 +1728,11 @@ fn apply_ghosts_new(it: &mut Interp, r: &mut Rd) {
         if id >= GHOST_BASE || class.is_empty() || class.len() > 64 {
             continue;
         }
+        // only what the game draws or listens to: a host cannot have this machine make a script's own classes
+        let lc = class.to_ascii_lowercase();
+        if !(ghostable(&lc) || is_camera(&lc)) || it.objects.len() >= MAX_OBJECTS {
+            continue;
+        }
         let gid = ghost_id(id);
         if it.objects.contains_key(&gid) {
             drop_ghost(it, gid);
@@ -1502,6 +1753,18 @@ fn apply_move(it: &mut Interp, gid: ObjId, mv: &MoveRec, interpolate: bool) {
     if !it.objects.contains_key(&gid) {
         return;
     }
+    // a ghost ball has no physics here, but its trail, dust and splash (particles) read its velocity and flags
+    if let Some(br) = mv.ball {
+        let predicted = objs(it).0.borrow().pred.get(&gid).is_some_and(|p| p.sim);
+        if !predicted {
+            ball::with_state(it, gid, |b| {
+                b.vel = br.vel;
+                b.frozen = br.flags & 1 != 0;
+                b.stopped = br.flags & 32 != 0;
+                b.under_water = br.flags & 128 != 0;
+            });
+        }
+    }
     if predict::on_snapshot(it, gid, mv) {
         return;
     }
@@ -1514,7 +1777,27 @@ fn apply_move_raw(it: &mut Interp, gid: ObjId, mv: &MoveRec, interpolate: bool) 
     // the sample before `prev`: the old `prev` when this datagram continues straight on from the old position (the next tick)
     let old_cur = b.xf.get(&gid).map(|x| x.p);
     let old_prev = b.prev_pos.get(&gid).copied();
+    if interpolate {
+        b.dg_at.insert(gid, it.sim_time);
+    } else if b.dg_at.get(&gid).is_some_and(|t| it.sim_time.saturating_sub(*t) < FULL_REPAIR_AFTER_MS) {
+        return; // the datagrams are getting through: this snapshot is older than what the ghost already shows
+    }
+    // the game puts a ball up at its aiming camera just before launching it: show that as the ball rising, not snapping
+    if mv.ball.is_some() && mv.prev.is_none() && interpolate {
+        match old_cur {
+            Some(from) if crate::objs::is_launch_lift(from, mv.xf.p) => {
+                let now = it.sim_time;
+                b.launch.insert(gid, (mv.xf.p - from, now));
+            }
+            _ => {
+                b.launch.remove(&gid);
+            }
+        }
+    }
     b.xf.insert(gid, mv.xf);
+    if let Some(br) = mv.ball.filter(|_| interpolate && mv.prev.is_some()) {
+        b.ball_ev.entry(gid).or_default().push(br.events);
+    }
     match mv.prev {
         Some(p) if interpolate => {
             let continues = old_cur.is_some_and(|c| (c - p).len() < 1e-3);
@@ -1754,7 +2037,7 @@ mod tests {
             xf: Xform::from_axis_angle(v3(1.0, 2.0, 3.0), v3(0.0, 0.0, 1.0), 33.0),
             prev: Some(v3(0.5, 0.25, -1.0)),
             spin: Some(SpinRec { prev: IDENT3, cur: rodrigues(v3(0.1, 0.2, 0.3)), omega: v3(1.0, 0.0, 0.5) }),
-            ball: Some(BallRec { vel: v3(1.0, -2.0, 3.0), flags: 0b1010_0101, impulse: 250, k: 70_000 }),
+            ball: Some(BallRec { vel: v3(1.0, -2.0, 3.0), flags: 0b1010_0101, impulse: 250, k: 70_000, events: 0b101 }),
         };
         let mut w = Wr(Vec::new());
         put_move(&mut w, &mv);

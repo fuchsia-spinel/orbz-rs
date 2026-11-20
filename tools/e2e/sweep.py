@@ -10,7 +10,8 @@ PACK = _roots[0]
 ROOTS = [a for r in _roots for a in ("--root", r)]
 OUT = os.environ.get("ORBZ_OUT", "sweep_out")
 os.makedirs(OUT, exist_ok=True)
-CLASSES = "terrainblock interiorinstance sky waterblock tsstatic coursetarget sun staticshape item ball particleemitternode audioemitter missionarea".split()
+CLASSES = ("terrainblock interiorinstance sky waterblock tsstatic coursetarget sun staticshape item ball particleemitternode audioemitter missionarea "
+           "fxfoliagereplicator fxsunlight fxlightdb fxlight precipitation lightning").split()
 HOSTFN = r'''
 function hc(%g){ for(%i=0;%i<%g.getCount();%i++){ %o=%g.getObject(%i); %c=%o.getClassName(); if(%c $= "SimGroup"){ hc(%o); } else { %k=strlwr(%c); $HC[%k]++; } } }
 function hostReport(){ %s=""; ''' + "".join(f'$HC["{c}"]=0; ' for c in CLASSES) + r'''

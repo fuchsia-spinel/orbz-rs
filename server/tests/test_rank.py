@@ -171,8 +171,43 @@ class Matches(unittest.TestCase):
             self.ids[n], self.toks[n] = self.e.make(n, ip="2.2.2.%d" % i)
         self.host = self.toks["alphaone"]
 
-    def post(self, q, tok=None, now=None):
-        return self.e.call(q, token=tok or self.host, now=now)
+    def post(self, q, tok=None, now=None, joined=True):
+        """Post a result as the reporter; by default the master has brought every player in it into the reporter's game."""
+        tok = tok or self.host
+        if joined and q.startswith("result^"):
+            f = q.split("^")
+            reporter = {t: i for n, t in self.toks.items() for i in (self.ids[n],)}[tok]
+            for k in range(int(f[5])):
+                if len(f) > 5 + 3 * k + 1 and f[6 + 3 * k].isdigit():
+                    self.e.svc.note_join(reporter, int(f[6 + 3 * k]), self.e.now if now is None else now)
+        return self.e.call(q, token=tok, now=now)
+
+    def test_a_result_may_only_name_players_that_joined_the_reporters_game(self):
+        q = "result^12345^windows^300^3^2^1^100^10^2^50^5"
+        self.assertEqual(self.post(q, joined=False), "0^8")
+        # joined somebody else's game, not this one
+        self.e.svc.note_join(self.ids["charliexx"], self.ids["bravoxx"], self.e.now)
+        self.assertEqual(self.post(q, joined=False), "0^8")
+        # joined, but a day and more ago
+        self.e.svc.note_join(self.ids["alphaone"], self.ids["bravoxx"], self.e.now - 86401)
+        self.assertEqual(self.post(q, joined=False), "0^8")
+        # the master brings them in again: accepted (and the reporter itself needs no record)
+        self.e.svc.note_join(self.ids["alphaone"], self.ids["bravoxx"], self.e.now - 3600)
+        self.assertEqual(self.post(q, joined=False), "1")
+
+    def test_the_join_check_can_be_turned_off(self):
+        e = Env(result_players_must_have_joined=False)
+        _, t1 = e.make("alphaone", ip="2.2.2.1")
+        e.make("bravoxx", ip="2.2.2.2")
+        self.assertEqual(e.call("result^12345^windows^300^3^2^1^100^10^2^50^5", token=t1), "1")
+
+    def test_old_join_records_are_dropped(self):
+        self.e.svc.note_join(1, 2, self.e.now - 10 * 86400)
+        self.e.svc.note_join(1, 3, self.e.now)
+        self.assertEqual(self.e.db.scalar("SELECT COUNT(*) FROM joins"), 1)
+        self.e.svc.note_join(5, 5, self.e.now)           # nobody joins themselves
+        self.e.svc.note_join(0, 5, self.e.now)           # a guest host has no account
+        self.assertEqual(self.e.db.scalar("SELECT COUNT(*) FROM joins"), 1)
 
     def test_result_and_rank(self):
         self.assertEqual(self.post("result^12345^windows^300^3^2^1^100^10^2^50^5"), "1")
@@ -301,3 +336,267 @@ class Passwords(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Witnesses(unittest.TestCase):
+    """The players of a game say what scores they saw; the server compares them with what the host posted."""
+
+    RESULT = "result^12345^windows^300^3^3^1^100^10^2^50^5^3^20^2"      # alphaone 100, bravoxx 50, charliexx 20
+
+    def setUp(self):
+        self.e = Env()
+        self.ids, self.toks = {}, {}
+        for i, n in enumerate(("alphaone", "bravoxx", "charliexx", "deltaxxx")):
+            self.ids[n], self.toks[n] = self.e.make(n, ip="2.2.2.%d" % i)
+            if n != "alphaone":
+                self.e.svc.note_join(self.ids["alphaone"], self.ids[n], self.e.now)
+
+    ORDER = ("alphaone", "bravoxx", "charliexx", "deltaxxx")
+
+    def result(self, now=None):
+        return self.e.call(self.RESULT, ip="2.2.2.0", token=self.toks["alphaone"], now=now)
+
+    def witness(self, who, scores, now=None, crc="12345", ip=None):
+        q = "witness^%s^%d^%s" % (crc, len(scores), "^".join("%s^%s" % (k, v) for k, v in scores.items()))
+        return self.e.call(q, ip=ip or "2.2.2.%d" % self.ORDER.index(who), token=self.toks[who], now=now)
+
+    TRUE = {"alphaone": 100, "bravoxx": 50, "charliexx": 20}
+    FALSE = {"alphaone": 100, "bravoxx": 10, "charliexx": 20}
+
+    def match(self):
+        return self.e.db.one("SELECT * FROM matches ORDER BY id DESC LIMIT 1")
+
+    def verdicts(self):
+        return sorted((self.e.db.scalar("SELECT name FROM players WHERE id = ?", (r["player"],)), r["ok"])
+                      for r in self.e.db.q("SELECT * FROM verdicts"))
+
+    def test_players_who_saw_the_same_scores_confirm_the_match_in_either_order(self):
+        self.assertEqual(self.result(), "1")
+        self.assertEqual(self.witness("bravoxx", self.TRUE), "1")
+        self.assertEqual(self.verdicts(), [("bravoxx", 1)])
+        self.assertEqual((self.match()["disputed"], self.match()["void"]), (0, 0))
+        # a report that comes before the host's post is kept and judged when the result arrives
+        e = Env()
+        for i, n in enumerate(("alphaone", "bravoxx", "charliexx")):
+            self.ids[n], self.toks[n] = e.make(n, ip="2.2.2.%d" % i)
+        for n in ("bravoxx", "charliexx"):
+            e.svc.note_join(self.ids["alphaone"], self.ids[n], e.now)
+        self.e = e
+        self.assertEqual(self.witness("charliexx", self.TRUE), "1")
+        self.assertEqual(self.verdicts(), [])
+        self.assertEqual(self.result(), "1")
+        self.assertEqual(self.verdicts(), [("charliexx", 1)])
+
+    def test_a_report_without_the_course_checksum_goes_by_host_and_time(self):
+        self.result()
+        self.assertEqual(self.witness("bravoxx", self.FALSE, crc="0"), "1")
+        self.assertEqual(self.verdicts(), [("bravoxx", 0)])
+        # a report that names another course is about another game
+        e = self.e
+        e.db.x("DELETE FROM verdicts")
+        self.assertEqual(self.witness("charliexx", self.FALSE, crc="999"), "1")
+        self.assertEqual(self.verdicts(), [])
+
+    def test_one_player_who_disagrees_marks_the_match_but_does_not_take_it_back(self):
+        self.result()
+        self.witness("bravoxx", self.FALSE)
+        m = self.match()
+        self.assertEqual((m["disputed"], m["void"]), (1, 0))
+        self.assertEqual(self.verdicts(), [("bravoxx", 0)])
+        self.assertGreater(self.e.db.scalar("SELECT rating FROM players WHERE id = 1"), 1500)      # still rated, an administrator decides
+
+    def test_enough_players_who_disagree_take_the_match_back(self):
+        self.result()
+        before = [self.e.db.scalar("SELECT rating FROM players WHERE id = %d" % i) for i in (1, 2, 3)]
+        self.assertNotEqual(before, [1500.0] * 3)
+        self.witness("bravoxx", self.FALSE)
+        self.assertEqual(self.match()["void"], 0)
+        self.witness("charliexx", {"alphaone": 100, "bravoxx": 50, "charliexx": 99})
+        m = self.match()
+        self.assertEqual((m["disputed"], m["void"]), (1, 1))
+        self.assertEqual([round(self.e.db.scalar("SELECT rating FROM players WHERE id = %d" % i)) for i in (1, 2, 3)], [1500] * 3)
+
+    def test_voices_that_are_one_person_do_not_take_a_match_back(self):
+        """Two accounts on one address, or one at the host's own address, are not independent witnesses."""
+        self.result()
+        self.witness("bravoxx", self.FALSE, ip="9.9.9.9")
+        self.witness("charliexx", {"alphaone": 100, "bravoxx": 50, "charliexx": 99}, ip="9.9.9.9")
+        m = self.match()
+        self.assertEqual((m["disputed"], m["void"]), (1, 0), "two accounts, one address: one voice")
+        # a second voice from the host's own address does not help either
+        e = self.e
+        e.db.x("DELETE FROM verdicts")
+        self.witness("deltaxxx", self.FALSE)    # (not in the match: no verdict at all)
+        e.db.x("INSERT INTO verdicts (match_id, player, ok, ip) VALUES (?,?,0,?)", (m["id"], self.ids["bravoxx"], "9.9.9.9"))
+        e.db.x("INSERT INTO verdicts (match_id, player, ok, ip) VALUES (?,?,0,?)", (m["id"], self.ids["charliexx"], "2.2.2.0"))
+        e.svc._evaluate(m["id"], e.now)
+        self.assertEqual(self.match()["void"], 0, "the host's own address is not a witness against it")
+        e.db.x("UPDATE verdicts SET ip = '8.8.8.8' WHERE player = ?", (self.ids["charliexx"],))
+        e.svc._evaluate(m["id"], e.now)
+        self.assertEqual(self.match()["void"], 1, "two different addresses are two voices")
+
+    def test_a_restored_match_gets_its_ratings_back_and_those_who_were_wrong_lose_weight(self):
+        e = self.e
+        self.result()
+        rated = [e.db.scalar("SELECT rating FROM players WHERE id = %d" % i) for i in (1, 2, 3)]
+        self.witness("bravoxx", self.FALSE)
+        self.witness("charliexx", {"alphaone": 100, "bravoxx": 50, "charliexx": 99})
+        self.assertEqual(self.match()["void"], 1)
+        mid = self.match()["id"]
+        done = e.svc.restore_match(mid, e.now)
+        self.assertEqual(sorted(done), sorted([(self.ids["alphaone"], 100, 10), (self.ids["bravoxx"], 50, 5), (self.ids["charliexx"], 20, 2)]))
+        self.assertEqual([e.db.scalar("SELECT rating FROM players WHERE id = %d" % i) for i in (1, 2, 3)], rated)
+        m = self.match()
+        self.assertEqual((m["void"], m["disputed"], m["snapshot"]), (0, 2, ""))
+        self.assertEqual(e.db.scalar("SELECT COUNT(*) FROM match_players WHERE match_id = ?", (mid,)), 3)
+        self.assertEqual(e.svc.restore_match(mid, e.now), None, "nothing to restore twice")
+        self.assertEqual(sorted(r["player"] for r in e.db.q("SELECT player FROM witness_strikes")), sorted([self.ids["bravoxx"], self.ids["charliexx"]]))
+        # an administrator's decision stays: more reports do not take it back again
+        e.svc._evaluate(mid, e.now)
+        self.assertEqual(self.match()["void"], 0)
+        # a witness with enough strikes no longer counts: two more voices are not enough while they are struck
+        e.db.x("INSERT INTO witness_strikes (player, match_id, ts) VALUES (?,?,?)", (self.ids["bravoxx"], 99, e.now))
+        e.db.x("INSERT INTO witness_strikes (player, match_id, ts) VALUES (?,?,?)", (self.ids["charliexx"], 98, e.now))
+        e.db.x("UPDATE matches SET disputed = 1 WHERE id = ?", (mid,))
+        e.svc._evaluate(mid, e.now)
+        self.assertEqual(self.match()["void"], 0, "two voices, both struck twice")
+        e.svc._evaluate(mid, e.now + 40 * 86400)
+        self.assertEqual(self.match()["void"], 1, "strikes expire")
+
+    def test_a_match_voided_before_restoring_existed_cannot_be_restored(self):
+        e = self.e
+        self.result()
+        mid = self.match()["id"]
+        e.svc.void_match(mid)
+        e.db.x("UPDATE matches SET snapshot = '' WHERE id = ?", (mid,))
+        self.assertIsNone(e.svc.restore_match(mid, e.now))
+
+    def test_those_who_agree_outweigh_those_who_do_not(self):
+        e = self.e
+        self.result()
+        self.witness("bravoxx", self.TRUE)
+        self.witness("charliexx", {"alphaone": 100, "bravoxx": 50, "charliexx": 20})
+        self.assertEqual(self.verdicts(), [("bravoxx", 1), ("charliexx", 1)])
+        # the third account was never in the match: it cannot speak for it, however it reports
+        e.svc.note_join(self.ids["alphaone"], self.ids["deltaxxx"], e.now)
+        self.witness("deltaxxx", self.FALSE)
+        self.assertEqual(len(self.verdicts()), 2)
+        self.assertEqual((self.match()["disputed"], self.match()["void"]), (0, 0))
+
+    def test_a_player_counts_once_and_an_earlier_game_is_not_judged_by_a_later_report(self):
+        self.result()
+        self.witness("bravoxx", self.FALSE)
+        self.witness("bravoxx", self.TRUE)              # a second report for the same match changes nothing
+        self.assertEqual(self.verdicts(), [("bravoxx", 0)])
+        # a report from before the match began (300 s long) is about another game
+        e = Env()
+        for i, n in enumerate(("alphaone", "bravoxx")):
+            self.ids[n], self.toks[n] = e.make(n, ip="2.2.2.%d" % i)
+        e.svc.note_join(self.ids["alphaone"], self.ids["bravoxx"], e.now)
+        self.e = e
+        self.witness("bravoxx", {"alphaone": 1, "bravoxx": 2}, now=e.now - 400)
+        self.assertEqual(e.call("result^12345^windows^300^3^2^1^100^10^2^50^5", token=self.toks["alphaone"], now=e.now), "1")
+        self.assertEqual(self.verdicts(), [])
+
+    def test_refusals(self):
+        e, t = self.e, self.toks
+        # an account nobody brought into a game cannot report on one
+        _, tok = e.make("echoxxxx", ip="2.2.2.9")
+        self.assertEqual(e.call("witness^12345^1^echoxxxx^5", token=tok), "0^8")
+        # nor can one whose record of joining is too old
+        e.db.x("UPDATE joins SET ts = ? WHERE player = ?", (e.now - 90000, self.ids["charliexx"]))
+        self.assertEqual(e.call("witness^12345^1^charliexx^5", token=t["charliexx"]), "0^8")
+        self.assertEqual(e.call("witness^12345^2^bravoxx^50", token=t["bravoxx"]), "0^2")            # too few fields
+        self.assertEqual(e.call("witness^abc^1^bravoxx^5", token=t["bravoxx"]), "0^2")
+        self.assertEqual(e.call("witness^12345^1^bravoxx^x", token=t["bravoxx"]), "0^2")
+        self.assertEqual(e.call("witness^12345^1^bravoxx^5"), "0^8")                                 # not logged in: the usual refusal
+        for _ in range(6):
+            e.call("witness^12345^1^bravoxx^5", token=t["bravoxx"])
+        self.assertEqual(e.call("witness^12345^1^bravoxx^5", token=t["bravoxx"]), "0^3")             # rate limit
+
+
+class HostLimits(unittest.TestCase):
+    """What a host that lies to its own clients can get: a limited amount of rating a day, and a place on the list of hosts to look at."""
+
+    def setUp(self):
+        self.e = Env(rating_gain_cap_per_host_per_day=40.0)
+        self.ids, self.toks = {}, {}
+        for i, n in enumerate(("alphaone", "bravoxx")):
+            self.ids[n], self.toks[n] = self.e.make(n, ip="2.2.2.%d" % i)
+        self.e.svc.note_join(self.ids["alphaone"], self.ids["bravoxx"], self.e.now)
+
+    def result(self, a=100, b=10, now=None):
+        # distinct scores each time (a repeated post of the same result is one match)
+        return self.e.call("result^12345^windows^300^3^2^1^%d^10^2^%d^5" % (a, b), ip="2.2.2.0", token=self.toks["alphaone"], now=now)
+
+    def rating(self, n):
+        return self.e.db.scalar("SELECT rating FROM players WHERE id = ?", (self.ids[n],))
+
+    def test_a_host_cannot_hand_out_more_than_the_cap_in_a_day(self):
+        e = self.e
+        self.assertEqual(self.result(100, 10, now=e.now), "1")
+        first = self.rating("alphaone")
+        self.assertGreater(first, 1510)
+        self.assertEqual(self.result(101, 10, now=e.now + 300), "1")
+        second = self.rating("alphaone")
+        self.assertGreater(second, first, "still inside the cap (about 16 + 15 of 40)")
+        self.assertEqual(self.result(102, 10, now=e.now + 600), "1")
+        self.assertEqual(self.rating("alphaone"), second, "this one would go over: recorded, rates nothing")
+        self.assertEqual(self.rating("bravoxx"), e.db.scalar("SELECT rating FROM players WHERE id = ?", (self.ids["bravoxx"],)))
+        m = e.db.one("SELECT * FROM matches ORDER BY id DESC LIMIT 1")
+        self.assertEqual(m["unrated"], 1)
+        self.assertEqual([r["rating_delta"] for r in e.db.q("SELECT rating_delta FROM match_players WHERE match_id = ?", (m["id"],))], [0.0, 0.0])
+        self.assertEqual(e.db.scalar("SELECT COUNT(*) FROM match_players WHERE match_id = ?", (m["id"],)), 2, "the scores are still on record")
+        # a day later it is open again (what was given then no longer counts)
+        e.db.x("UPDATE match_players SET ts = ts - 90000")
+        e.db.x("UPDATE matches SET ts = ts - 90000")
+        self.assertEqual(self.result(103, 10, now=e.now + 900), "1")
+        self.assertGreater(self.rating("alphaone"), second)
+
+    def test_the_cap_can_be_switched_off(self):
+        e = Env(rating_gain_cap_per_host_per_day=0)
+        ids = {}
+        for i, n in enumerate(("alphaone", "bravoxx")):
+            ids[n], tok = e.make(n, ip="2.2.2.%d" % i)
+            if n == "alphaone":
+                host = tok
+        e.svc.note_join(ids["alphaone"], ids["bravoxx"], e.now)
+        for k in range(6):
+            self.assertEqual(e.call("result^12345^windows^300^3^2^1^%d^10^2^5^5" % (100 + k), ip="2.2.2.0", token=host, now=e.now + k * 100), "1")
+        self.assertEqual(e.db.scalar("SELECT SUM(unrated) FROM matches"), 0)
+
+    def test_hosts_that_win_nearly_everything_or_hit_the_cap_or_are_disputed_are_listed(self):
+        e = self.e
+        self.assertEqual(e.svc.host_flags(e.now), [])
+        for k in range(5):
+            self.assertEqual(self.result(100 + k, 10, now=e.now + k * 100), "1")
+        flags = e.svc.host_flags(e.now + 1000)
+        self.assertEqual(len(flags), 1)
+        host, name, n, wins, disputed, unrated, why = flags[0]
+        self.assertEqual((host, name, n, wins), (self.ids["alphaone"], "alphaone", 5, 5))
+        self.assertIn("won 5 of 5", why)
+        self.assertIn("rating cap", why)
+        # ... and not once the days have passed
+        self.assertEqual(e.svc.host_flags(e.now + 30 * 86400), [])
+
+    def test_databases_from_before_these_columns_open_and_keep_their_data(self):
+        import os, sqlite3, tempfile
+        from orbz_server.db import Database
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "old.db")
+        c = sqlite3.connect(path)
+        c.executescript("""
+            CREATE TABLE matches (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, crc TEXT NOT NULL, platform TEXT NOT NULL,
+              duration INTEGER NOT NULL, rounds INTEGER NOT NULL, players INTEGER NOT NULL, sig TEXT NOT NULL, ip TEXT NOT NULL,
+              reporter INTEGER NOT NULL DEFAULT 0, void INTEGER NOT NULL DEFAULT 0, disputed INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO matches (ts, crc, platform, duration, rounds, players, sig, ip) VALUES (1,'1','w',60,1,2,'s','1.1.1.1');
+            CREATE TABLE witness (player INTEGER NOT NULL, host INTEGER NOT NULL, crc TEXT NOT NULL, ts INTEGER NOT NULL, scores TEXT NOT NULL, PRIMARY KEY (player, host, crc));
+            CREATE TABLE verdicts (match_id INTEGER NOT NULL, player INTEGER NOT NULL, ok INTEGER NOT NULL, PRIMARY KEY (match_id, player));
+        """)
+        c.close()
+        db = Database(path)
+        row = db.one("SELECT * FROM matches")
+        self.assertEqual((row["unrated"], row["snapshot"]), (0, ""))
+        self.assertEqual(db.scalar("SELECT COUNT(*) FROM verdicts WHERE ip = ''"), 0)
+        db.x("INSERT INTO witness (player, host, crc, ts, scores, ip) VALUES (1,2,'3',4,'{}','5')")
+        db.close()

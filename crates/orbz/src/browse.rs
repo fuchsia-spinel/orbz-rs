@@ -109,6 +109,8 @@ pub struct BrowseState {
     hello: [String; 4],
     /// The key the master gave this host for checking the join tickets of the players it brokers (see `orbz_net::ticket`).
     ticket_key: Arc<Mutex<Option<[u8; 32]>>>,
+    /// the master's clock minus this machine's, in seconds, from the last `ticketkey` reply (None: the master did not say)
+    clock_offset: Arc<Mutex<Option<i64>>>,
     /// Players being turned away: their rejection gets a moment to arrive before the link is closed.
     close_later: Vec<(u32, Instant)>,
 }
@@ -138,6 +140,7 @@ impl Default for BrowseState {
             link: None,
             hello: Default::default(),
             ticket_key: Arc::new(Mutex::new(None)),
+            clock_offset: Arc::new(Mutex::new(None)),
             close_later: Vec::new(),
         }
     }
@@ -216,6 +219,8 @@ pub fn parse_listi_reply(payload: &str) -> Result<Vec<Probed>, String> {
     }
     let count: usize = f.get(1).and_then(|c| c.parse().ok()).ok_or("bad server count")?;
     let mut out = Vec::new();
+    // after the entries, a master that knows the hosts' keys adds `k` and one key (hex, or empty) per entry
+    let keys: Option<&[&str]> = f.get(2 + count * FIELDS).filter(|m| **m == "k").and_then(|_| f.get(3 + count * FIELDS..3 + count * FIELDS + count));
     for i in 0..count.min(MAX_SERVERS) {
         let Some(e) = f.get(2 + i * FIELDS..2 + (i + 1) * FIELDS) else { break };
         let ip: std::net::IpAddr = e[0].parse().map_err(|_| "bad address".to_string())?;
@@ -235,7 +240,7 @@ pub fn parse_listi_reply(payload: &str) -> Result<Vec<Probed>, String> {
             region_mask: 0,
             info: e[14].to_string(),
             guids: Vec::new(),
-            host_key: None,
+            host_key: keys.and_then(|k| k.get(i)).and_then(|k| unhex32(k)),
         };
         out.push(Probed {
             addr: SocketAddr::new(ip, port),
@@ -259,6 +264,24 @@ fn merge_probed(listed: Vec<Probed>, direct: Vec<Probed>) -> Vec<Probed> {
             None => Probed { via_master: true, ..l },
         })
         .collect()
+}
+
+/// Adds a found game to the browser's list unless it is already there. The same game can arrive under two addresses (the
+/// master's listing is its outside address, a LAN search finds its LAN address): the host's key tells them apart from two
+/// different games. Of two entries for one game the one that answered us directly is kept (it has a real ping and needs no
+/// hole punching), and between two of those the faster one.
+fn add_result(results: &mut Vec<Probed>, p: Probed) {
+    let same = |r: &Probed| r.addr == p.addr || matches!((r.info.host_key, p.info.host_key), (Some(a), Some(b)) if a == b);
+    match results.iter().position(same) {
+        None => results.push(p),
+        Some(i) => {
+            let r = &results[i];
+            let better = if r.via_master != p.via_master { r.via_master } else { p.ping_ms < r.ping_ms && r.addr != p.addr };
+            if better {
+                results[i] = p;
+            }
+        }
+    }
 }
 
 /// The payload of a `Response: ...` line.
@@ -531,6 +554,7 @@ fn start_heartbeat(it: &mut Interp) {
     }
     let agent = st.browse.agent.clone();
     let key_slot = st.browse.ticket_key.clone();
+    let offset_slot = st.browse.clock_offset.clone();
     let spec = |body: String| RequestSpec { method: Method::Post, path: "/v2/master".into(), query: None, body: body.into_bytes(), headers: Vec::new() };
     let Ok((cfg, base)) = st.net.authed_request(&server, spec(String::new())) else {
         it.error("startHeartbeat(): not signed in to the master server, the game will not be listed");
@@ -585,9 +609,15 @@ fn start_heartbeat(it: &mut Interp) {
                         Some(n) if agent.as_ref().map_or(false, |a| a.mapping().is_some()) => format!("d=ticketkey^{}^{:x}", port, n),
                         _ => format!("d=ticketkey^{}", port),
                     };
-                    let key = ask(q).ok().and_then(|p| p.strip_prefix("1^").and_then(unhex32));
+                    let reply = ask(q).ok();
+                    let body = reply.as_deref().and_then(|p| p.strip_prefix("1^"));
+                    let key = body.and_then(|b| unhex32(b.split('^').next().unwrap_or("")));
+                    let offset = body.and_then(|b| b.split('^').nth(1)).and_then(|t| t.parse::<i64>().ok()).map(|m| m - unix_now() as i64);
                     if let Ok(mut slot) = key_slot.lock() {
                         *slot = key;
+                    }
+                    if let Ok(mut slot) = offset_slot.lock() {
+                        *slot = offset;
                     }
                 }
                 Ok(_) | Err(_) => {}
@@ -765,9 +795,7 @@ pub fn pump(it: &mut Interp) {
         match done {
             Done::Ok(found) => {
                 for p in found {
-                    if !b.results.iter().any(|r| r.addr == p.addr) {
-                        b.results.push(p);
-                    }
+                    add_result(&mut b.results, p);
                 }
                 it.schedule(0, None, "onServerQueryStatus", vec![Value::from("done"), Value::from(""), Value::from(0.0)]);
             }
@@ -823,6 +851,20 @@ pub fn pump(it: &mut Interp) {
     }
 }
 
+/// Seconds since the Unix epoch on this machine.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The time a ticket's expiry is checked against and the slack to allow: the master's clock (this machine's plus the offset the
+/// master told) when known, so a host with a wrong clock still accepts the joins the master brokers; otherwise the host's own.
+fn ticket_clock(local_unix: u64, offset: Option<i64>) -> (u64, u64) {
+    match offset {
+        Some(o) => ((local_unix as i64 + o).max(0) as u64, orbz_net::ticket::SYNCED_SLACK),
+        None => (local_unix, orbz_net::ticket::CLOCK_SLACK),
+    }
+}
+
 /// Moves game messages between the encrypted links and the interpreter: the host's players on one side, the link to the
 /// host a joined client sees on the other.
 fn pump_game(it: &mut Interp) {
@@ -837,11 +879,12 @@ fn pump_game(it: &mut Interp) {
                     Route::Nat(t) => format!("NAT:{:x}", t),
                 };
                 let key = state(it).browse.ticket_key.lock().ok().and_then(|k| *k);
+                let offset = state(it).browse.clock_offset.lock().ok().and_then(|o| *o);
                 let who = |ticket: Option<&str>| match (route, key) {
                     // reached through the master, which can say who this is
                     (Route::Nat(token), Some(key)) => {
-                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-                        match ticket.and_then(|t| orbz_net::ticket::verify(&key, token, now, t)) {
+                        let (now, slack) = ticket_clock(unix_now(), offset);
+                        match ticket.and_then(|t| orbz_net::ticket::verify_with(&key, token, now, t, slack)) {
                             Some(t) => Identity::Verified { id: t.id, rank: t.rank, name: t.name },
                             None => Identity::Refuse("CR_TICKET".into()),
                         }
@@ -957,5 +1000,80 @@ mod tests {
         let a: Vec<Value> = vec![0.0.into(), "Orbz".into(), "Lobby".into(), 0.0.into(), 100.0.into(), 100.0.into(), 2.0.into(), 300.0.into(), 100.0.into(), 128.0.into(), 1.0.into()];
         // list^gameType^missionType^minPlayers^maxPlayers^regionMask^version^filterFlags^maxBots^minCpu
         assert_eq!(list_query(&a), "list^Orbz^Lobby^0^100^2^210^128^100^100");
+    }
+
+    fn probed(addr: &str, key: Option<[u8; 32]>, via_master: bool, ping: u32) -> Probed {
+        let info = HostInfo { name: "Orbz Server".into(), host_key: key, ..Default::default() };
+        Probed { addr: addr.parse().unwrap(), ping_ms: ping, name: info.name.clone(), version_string: String::new(), protocol: PROTOCOL_VERSION, info, via_master }
+    }
+
+    #[test]
+    fn a_host_checks_tickets_against_the_masters_clock() {
+        // no time from the master: the host's own clock, with the wide slack
+        assert_eq!(ticket_clock(1_000_000, None), (1_000_000, orbz_net::ticket::CLOCK_SLACK));
+        // the master is two hours ahead: expiry is judged in its time, with little slack
+        assert_eq!(ticket_clock(1_000_000, Some(7200)), (1_007_200, orbz_net::ticket::SYNCED_SLACK));
+        // and a host that is a day ahead still accepts a fresh ticket (the master made it just now, expiry 300 s on)
+        let key = [9u8; 32];
+        let master_now = 1_700_000_000u64;
+        let body = format!("{}.3.4.70", master_now + 300);
+        let mac: String = orbz_net::ticket::mac(&key, 5, &body).iter().map(|b| format!("{:02x}", b)).collect();
+        let t = format!("{}.{}", body, mac);
+        let host_now = master_now + 86_400;
+        let offset = master_now as i64 - host_now as i64;
+        let (now, slack) = ticket_clock(host_now, Some(offset));
+        assert!(orbz_net::ticket::verify_with(&key, 5, now, &t, slack).is_some());
+        // without the offset that host would refuse it
+        let (now, slack) = ticket_clock(host_now, None);
+        assert!(orbz_net::ticket::verify_with(&key, 5, now, &t, slack).is_none());
+        // an old ticket is still refused by a synced host
+        let (now, slack) = ticket_clock(host_now, Some(offset));
+        assert!(orbz_net::ticket::verify_with(&key, 5, now + 3600, &t, slack).is_none());
+    }
+
+    #[test]
+    fn one_game_under_two_addresses_is_listed_once() {
+        let k = Some([7u8; 32]);
+        let mut r = Vec::new();
+        // the master's (outside) address first, then the same game found on the LAN
+        add_result(&mut r, probed("203.0.113.5:40000", k, true, 80));
+        add_result(&mut r, probed("192.168.1.20:28000", k, false, 2));
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].addr, "192.168.1.20:28000".parse().unwrap(), "the direct answer wins");
+        // the other way round, and the same address again
+        let mut r = Vec::new();
+        add_result(&mut r, probed("192.168.1.20:28000", k, false, 2));
+        add_result(&mut r, probed("203.0.113.5:40000", k, true, 80));
+        add_result(&mut r, probed("192.168.1.20:28000", k, false, 2));
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].addr, "192.168.1.20:28000".parse().unwrap());
+        // two direct answers for one game: the faster
+        add_result(&mut r, probed("203.0.113.5:40000", k, false, 1));
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].addr, "203.0.113.5:40000".parse().unwrap());
+    }
+
+    #[test]
+    fn different_keys_or_no_key_stay_separate() {
+        let mut r = Vec::new();
+        add_result(&mut r, probed("10.0.0.1:28000", Some([1; 32]), false, 5));
+        add_result(&mut r, probed("10.0.0.2:28000", Some([2; 32]), false, 5));
+        add_result(&mut r, probed("10.0.0.3:28000", None, false, 5));
+        add_result(&mut r, probed("10.0.0.4:28000", None, false, 5));
+        assert_eq!(r.len(), 4);
+    }
+
+    #[test]
+    fn the_verbose_list_carries_host_keys_in_a_trailer() {
+        let key = "ab".repeat(32);
+        let e = |ip: &str| format!("{}^28000^1^Orbz Server^Orbz 2.1^Orbz^Lobby^Tutorial^0^1^10^0^800^30^Windows", ip);
+        let reply = format!("1^2^{}^{}^k^{}^", e("1.1.1.1"), e("2.2.2.2"), key);
+        let l = parse_listi_reply(&reply).unwrap();
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].info.host_key, unhex32(&key));
+        assert_eq!(l[1].info.host_key, None);
+        // an older master has no trailer
+        let l = parse_listi_reply(&format!("1^1^{}", e("1.1.1.1"))).unwrap();
+        assert_eq!(l[0].info.host_key, None);
     }
 }

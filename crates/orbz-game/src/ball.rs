@@ -844,6 +844,8 @@ pub fn simulate(it: &Interp, ball: ObjId, st: &mut BallState, pos: &mut V3, tick
     for _ in 0..ticks {
         ev.clear();
         advance(&w, &par, st, pos, &mut ev);
+        st.terrain_contact = ev.iter().any(|e| matches!(e, Ev::Collision(None, _)));
+        st.water_event = ev.iter().find_map(|e| if let Ev::Water(w) = e { Some(*w) } else { None });
         each(st, *pos);
     }
     true

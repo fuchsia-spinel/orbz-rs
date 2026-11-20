@@ -267,6 +267,44 @@ function clientMatchOver(%unused0, %unused1, %matchAborted)
         alxPlay(endRoundAudioProfile, 0, 0, 0);
         playGui.matchOver();
         fadeMusic();
+        clientReportScores();
+    }
+}
+
+// Tell the rank server what scores this game showed at the end of the match, so that it can check them against the result the
+// host posts: a host cannot post other scores than its players saw without being found out. Not for solo play, not for the host
+// itself (it posts the result), and not when a bot played (the match is not ranked).
+function clientReportScores()
+{
+    if ($Client::singlePlayer || $rankServerId <= 0 || $nbrPlayers < 2)
+    {
+        return;
+    }
+    %scores = "";
+    %count = 0;
+    for (%i = 0; %i < $nbrPlayers; %i++)
+    {
+        if ($playerIsLocal[%i] && $playerIsHost[%i])
+        {
+            return;
+        }
+        if ($playerIsBot[%i])
+        {
+            return;
+        }
+        if (!$playerSpectator[%i])
+        {
+            if (%count > 0)
+            {
+                %scores = %scores @ "^";
+            }
+            %scores = %scores @ $playerName[%i] @ "^" @ $playerScore[%i];
+            %count++;
+        }
+    }
+    if (%count > 1)
+    {
+        rankServer.postWitness(%count, %scores, "witnessResponse();");
     }
 }
 

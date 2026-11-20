@@ -140,6 +140,16 @@ fn write_view(it: &Interp, pd: &Pred) {
     o.xf.insert(pd.id, x);
     o.prev_pos.insert(pd.id, pd.prev);
     o.prev2_pos.remove(&pd.id);
+    drop(o);
+    // what the ball's trail and dust (particles) read: the ghost carries the predicted ball's state
+    ball::with_state(it, pd.id, |b| {
+        b.vel = pd.st.vel;
+        b.stopped = pd.st.stopped;
+        b.frozen = pd.st.frozen;
+        b.under_water = pd.st.under_water;
+        b.terrain_contact = pd.st.terrain_contact;
+        b.water_event = pd.st.water_event;
+    });
 }
 
 fn view_err(it: &Interp, id: ObjId) -> V3 {
@@ -178,7 +188,7 @@ pub(super) fn on_shot(it: &Interp, args: &[Value]) {
     }
     let (Some(own), false) = (own, busy) else { return };
     // a ball that has never moved has not been reported yet: at rest, as every ball starts
-    let rec = last.and_then(|l| l.ball).unwrap_or(BallRec { vel: V3::ZERO, flags: 32 | 16, impulse: 0, k: 0 });
+    let rec = last.and_then(|l| l.ball).unwrap_or(BallRec { vel: V3::ZERO, flags: 32 | 16, impulse: 0, k: 0, events: 0 });
     let cam = {
         let m = mp(it);
         let m = m.0.borrow();

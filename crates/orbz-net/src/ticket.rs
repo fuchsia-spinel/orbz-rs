@@ -17,8 +17,13 @@ pub struct Ticket {
     pub name: String,
 }
 
-/// A host's clock may be off from the master's; a ticket is only good for one brokered session anyway.
+/// A host's clock may be off from the master's; a ticket is only good for one brokered session anyway. This is the slack for a
+/// host that does not know how far off it is (a master that does not send its time).
 pub const CLOCK_SLACK: u64 = 600;
+
+/// The slack once the host has the master's clock (`now_unix` is then in the master's time): only the time the ticket took to
+/// arrive and the age of the offset.
+pub const SYNCED_SLACK: u64 = 60;
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 || !s.is_ascii() {
@@ -34,6 +39,11 @@ pub fn mac(key: &[u8; 32], token: u64, body: &str) -> [u8; 32] {
 
 /// Checks `ticket` for the session `token` with the host's `key` at `now_unix` (seconds). `None` for anything wrong.
 pub fn verify(key: &[u8; 32], token: u64, now_unix: u64, ticket: &str) -> Option<Ticket> {
+    verify_with(key, token, now_unix, ticket, CLOCK_SLACK)
+}
+
+/// [`verify`] with the slack the caller can allow for its clock.
+pub fn verify_with(key: &[u8; 32], token: u64, now_unix: u64, ticket: &str, slack: u64) -> Option<Ticket> {
     let f: Vec<&str> = ticket.split('.').collect();
     if f.len() != 5 || ticket.len() > 400 {
         return None;
@@ -44,7 +54,7 @@ pub fn verify(key: &[u8; 32], token: u64, now_unix: u64, ticket: &str) -> Option
         return None;
     }
     let exp: u64 = f[0].parse().ok()?;
-    if exp.saturating_add(CLOCK_SLACK) < now_unix {
+    if exp.saturating_add(slack) < now_unix {
         return None;
     }
     let name = String::from_utf8(unhex(f[3])?).ok()?;
@@ -93,6 +103,13 @@ mod tests {
         let t = make(&KEY, 1, 2000, 1, 1, "a");
         assert!(verify(&KEY, 1, 2000 + CLOCK_SLACK, &t).is_some());
         assert!(verify(&KEY, 1, 2000 + CLOCK_SLACK + 1, &t).is_none());
+    }
+
+    #[test]
+    fn a_synced_host_allows_less_slack() {
+        let t = make(&KEY, 1, 2000, 1, 1, "a");
+        assert!(verify_with(&KEY, 1, 2000 + SYNCED_SLACK, &t, SYNCED_SLACK).is_some());
+        assert!(verify_with(&KEY, 1, 2000 + SYNCED_SLACK + 1, &t, SYNCED_SLACK).is_none());
     }
 
     #[test]

@@ -157,7 +157,7 @@ class Brokering(NatBase):
         self.assertEqual(f[8:13], ["0", "3", "10", "0", "800"])
         self.assertLess(int(f[13]), 2000)
         self.assertEqual(f[14], "Windows")
-        self.assertEqual(len(f), 15)
+        self.assertEqual(f[15:], ["k", ""])              # trailer: this host announced no key
 
     def test_verbose_list_respects_the_filters(self):
         self.hosted()
@@ -199,6 +199,28 @@ class Brokering(NatBase):
         self.assertEqual(self.m("unlist^28000^%s" % h.hexnonce(), self.host_tok), "1")
         self.assertEqual(self.app.registry.entries, {})
 
+    def test_a_restarted_host_replaces_its_old_listing(self):
+        # the first run never sent `unlist` (closed in a hurry); the second run has a new socket, nonce and mapping
+        key = bytes(range(1, 33))
+        old = self.hosted(host_key=key)
+        self.assertTrue(old.wait(lambda: self.app.registry.entries[("127.0.0.1", old.port)].extra.get("host_key")))
+        new = self.hosted(host_key=key)
+        self.assertTrue(new.wait(lambda: list(self.app.registry.entries) == [("127.0.0.1", new.port)]),
+                        list(self.app.registry.entries))
+        r = self.m("listi^Orbz^Any", self.client_tok).split("^")
+        self.assertEqual(r[:2], ["1", "1"])
+        self.assertEqual(r[2 + 15], "k")                  # after the 15 fields of the one entry: the key trailer
+        self.assertEqual(r[2 + 16], key.hex())
+
+    def test_other_accounts_and_other_keys_are_left_alone(self):
+        a = self.hosted(host_key=bytes(range(1, 33)))
+        self.assertTrue(a.wait(lambda: self.app.registry.entries[("127.0.0.1", a.port)].extra.get("host_key")))
+        other = self.bound(self.peer(host_key=bytes(range(1, 33))))             # the same key, but another account
+        self.assertEqual(self.m("heartbeat^28001^%s" % other.hexnonce(), self.client_tok), "1")
+        self.assertTrue(other.wait(lambda: self.app.registry.entries.get(("127.0.0.1", other.port)) is not None and
+                                   self.app.registry.entries[("127.0.0.1", other.port)].extra.get("host_key")))
+        self.assertEqual(len(self.app.registry.entries), 2)
+
     def test_unlist_by_nonce(self):
         h = self.hosted()
         self.assertEqual(self.m("unlist^28000^%s" % h.hexnonce(), self.client_tok), "0^1")      # not his
@@ -233,6 +255,25 @@ class Brokering(NatBase):
         want = hmac.new(key, ("orbz-ticket-v1|%016x|%s.%s.%s.%s" % (token, exp, pid, rank, nm)).encode(), hashlib.sha256).hexdigest()
         ok = hmac.compare_digest(want, mac) and int(exp) >= (now if now is not None else time.time())
         return ok, int(pid), int(rank), bytes.fromhex(nm).decode()
+
+    def test_the_ticket_key_comes_with_the_masters_clock(self):
+        """A host whose own clock is wrong checks a ticket's expiry against the master's time."""
+        h = self.hosted()
+        r = self.m("ticketkey^28000^%s" % h.hexnonce(), self.host_tok).split("^")
+        self.assertEqual(len(r), 3, r)
+        self.assertEqual(len(bytes.fromhex(r[1])), 32)
+        self.assertLess(abs(int(r[2]) - int(time.time())), 5)
+
+    def test_a_brokered_join_is_recorded_for_the_rank_service(self):
+        """The master saw who it brought into whose game; a result may only name those players."""
+        h = self.hosted()
+        c = self.bound(self.peer())
+        self.assertEqual(self.app.rank.db.scalar("SELECT COUNT(*) FROM joins"), 0)
+        r = self.m("punch^127.0.0.1^%d^%s" % (h.port, c.hexnonce()), self.client_tok).split("^")
+        self.assertEqual(r[0], "1", r)
+        ids = {n: self.app.rank.db.scalar("SELECT id FROM players WHERE name = ?", (n,)) for n in ("hostacct", "clientacct")}
+        rows = [tuple(r) for r in self.app.rank.db.q("SELECT host, player FROM joins")]
+        self.assertEqual(rows, [(ids["hostacct"], ids["clientacct"])])
 
     def test_punch_carries_a_ticket_only_the_listings_host_can_check(self):
         h = self.hosted()

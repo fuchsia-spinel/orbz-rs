@@ -272,6 +272,23 @@ pub struct Fog {
     pub far: f32,
 }
 
+/// A lamp that lights what the picture shows within `r` metres: the added light is `col` times a soft falloff.
+#[derive(Clone, Copy, Debug)]
+pub struct Lamp {
+    pub p: V3,
+    pub r: f32,
+    pub col: [f32; 3],
+}
+
+/// The most lamps that light one frame (the hardware path has this many uniform slots).
+pub const MAX_LAMPS: usize = 4;
+
+/// How much of a lamp's colour reaches a point `d` metres away: full beside it, nothing at `r`, smooth in between.
+pub fn lamp_gain(d: f32, r: f32) -> f32 {
+    let t = (1.0 - d / r.max(0.01)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub xf: Xform,
@@ -350,6 +367,8 @@ pub struct Batch<'a> {
     retained_tris: usize,
     /// the light that object-space meshes are lit with
     pub light: Light,
+    /// lamps (world space) that add light to every lit surface they reach, at most [`MAX_LAMPS`]
+    lamps: Vec<Lamp>,
     /// cull back faces of opaque geometry (on unless `ORBZ_NOCULL` is set; the scene can switch it)
     pub cull: bool,
     /// the facing in force for the triangles being set up
@@ -360,7 +379,7 @@ pub struct Batch<'a> {
 
 impl<'a> Batch<'a> {
     pub fn new(w: usize, h: usize, cam: Camera) -> Batch<'a> {
-        let mut b = Batch { w, h, cam, fog: None, clear: [0, 0, 0], focal: 1.0, right: V3::ZERO, fwd: V3::ZERO, up: V3::ZERO, cmds: Vec::new(), gpu: false, keep_alpha: false, gpu_tris: Vec::new(), retained: Vec::new(), retained_tris: 0, light: Light { dir: v3(0.5, 0.5, -0.7).norm(), color: [1.0; 3], ambient: [0.4; 3] }, cull: std::env::var_os("ORBZ_NOCULL").is_none(), facing: Facing::Both, culled: 0 };
+        let mut b = Batch { w, h, cam, fog: None, clear: [0, 0, 0], focal: 1.0, right: V3::ZERO, fwd: V3::ZERO, up: V3::ZERO, cmds: Vec::new(), gpu: false, keep_alpha: false, gpu_tris: Vec::new(), retained: Vec::new(), retained_tris: 0, light: Light { dir: v3(0.5, 0.5, -0.7).norm(), color: [1.0; 3], ambient: [0.4; 3] }, lamps: Vec::new(), cull: std::env::var_os("ORBZ_NOCULL").is_none(), facing: Facing::Both, culled: 0 };
         b.set_camera(cam);
         b
     }
@@ -380,6 +399,20 @@ impl<'a> Batch<'a> {
     /// The retained meshes (GPU mode), in submission order.
     pub fn retained(&self) -> &[RetainedDraw<'a>] {
         &self.retained
+    }
+
+    /// Lamps that light the surfaces near them this frame (the nearest [`MAX_LAMPS`] are kept; the rest are ignored).
+    pub fn set_lamps(&mut self, lamps: &[Lamp]) {
+        let eye = self.cam.xf.p;
+        let mut v: Vec<Lamp> = lamps.iter().copied().filter(|l| l.r > 0.0 && l.col.iter().any(|c| *c > 0.0)).collect();
+        v.sort_by(|a, b| ((a.p - eye).len() - a.r).partial_cmp(&((b.p - eye).len() - b.r)).unwrap_or(std::cmp::Ordering::Equal));
+        v.truncate(MAX_LAMPS);
+        self.lamps = v;
+    }
+
+    /// The lamps in view space (x right, y depth, z up), the space the triangles are in.
+    pub fn view_lamps(&self) -> Vec<Lamp> {
+        self.lamps.iter().map(|l| Lamp { p: self.to_view(l.p), ..*l }).collect()
     }
 
     /// Is `l` the light that object-space meshes are drawn with?
@@ -615,6 +648,9 @@ impl Renderer {
         self.tris_drawn = batch.cmds.len() as u64;
         let clear = batch.clear;
         let fog = batch.fog;
+        let lamps = batch.view_lamps();
+        let lamp_ctx = if lamps.is_empty() { None } else { Some(LampCtx { lamps, focal: batch.focal, cx: w as f32 * 0.5, cy: h as f32 * 0.5 }) };
+        let lamp_ctx = lamp_ctx.as_ref();
         let cmds = &batch.cmds[..];
         let bands: Vec<std::sync::Mutex<Option<(usize, &mut [u8], &mut [f32])>>> = self
             .color
@@ -649,7 +685,7 @@ impl Renderer {
                         Blend::Alpha | Blend::Additive | Blend::Translucent(_) | Blend::Water(_) | Blend::AlphaK(_) | Blend::AdditiveK(_) => 2,
                     };
                     if ph == phase {
-                        raster_band(c, y0, y1, w, color, depth, fog);
+                        raster_band(c, y0, y1, w, color, depth, fog, lamp_ctx);
                     }
                 }
             }
@@ -680,7 +716,14 @@ impl Renderer {
     }
 }
 
-fn raster_band(c: &Cmd, y0: i32, y1: i32, w: usize, color: &mut [u8], depth: &mut [f32], fog: Option<Fog>) {
+struct LampCtx {
+    lamps: Vec<Lamp>,
+    focal: f32,
+    cx: f32,
+    cy: f32,
+}
+
+fn raster_band(c: &Cmd, y0: i32, y1: i32, w: usize, color: &mut [u8], depth: &mut [f32], fog: Option<Fog>, lamp_ctx: Option<&LampCtx>) {
     let s = &c.s;
     let (sx, sy) = (&s.sx, &s.sy);
     // the edge functions are evaluated in double precision: single precision is only good to about
@@ -791,15 +834,37 @@ fn raster_band(c: &Cmd, y0: i32, y1: i32, w: usize, color: &mut [u8], depth: &mu
                 }
                 Blend::Translucent(_) | Blend::Water(_) => {}
             }
-            let mut rgb = if matches!(blend, Blend::BackgroundAlpha(_)) { [tp[0] as f32, tp[1] as f32, tp[2] as f32] } else { [tp[0] as f32 * l_w[0] * z, tp[1] as f32 * l_w[1] * z, tp[2] as f32 * l_w[2] * z] };
+            let mut lit = [l_w[0] * z, l_w[1] * z, l_w[2] * z];
+            let lit0 = lit;
+            if let (Some(lc), Blend::Opaque | Blend::Cutout | Blend::Alpha) = (lamp_ctx, blend) {
+                // the point this pixel shows, in view space; every lamp within reach adds its colour
+                let (vx, vz) = ((px as f32 + 0.5 - lc.cx) / lc.focal * z, (lc.cy - (py as f32 + 0.5)) / lc.focal * z);
+                for l in &lc.lamps {
+                    let (dx, dy, dz) = (vx - l.p.x, z - l.p.y, vz - l.p.z);
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 < l.r * l.r {
+                        let g = lamp_gain(d2.sqrt(), l.r);
+                        lit[0] += l.col[0] * g;
+                        lit[1] += l.col[1] * g;
+                        lit[2] += l.col[2] * g;
+                    }
+                }
+                // like any lit surface, a lamp can bring a surface up to its own colour and no further
+                for i in 0..3 {
+                    lit[i] = lit[i].min(lit0[i].max(1.0));
+                }
+            }
+            let mut rgb = if matches!(blend, Blend::BackgroundAlpha(_)) { [tp[0] as f32, tp[1] as f32, tp[2] as f32] } else { [tp[0] as f32 * lit[0], tp[1] as f32 * lit[1], tp[2] as f32 * lit[2]] };
             if let Some(fg) = fog {
                 if !matches!(blend, Blend::Background | Blend::BackgroundAlpha(_)) {
                     // Torque's haze curve: nothing before `near`, then a quick ease-out up to solid at `far`
                     let t = ((z - fg.near) / (fg.far - fg.near)).clamp(0.0, 1.0);
                     let k = 1.0 - (1.0 - t) * (1.0 - t);
                     if k > 0.0 {
+                        // light that is added to the picture fades out in the haze instead of turning into the haze colour
+                        let add = matches!(blend, Blend::Additive | Blend::AdditiveK(_));
                         for i in 0..3 {
-                            rgb[i] = rgb[i] * (1.0 - k) + fg.color[i] * 255.0 * k;
+                            rgb[i] = if add { rgb[i] * (1.0 - k) } else { rgb[i] * (1.0 - k) + fg.color[i] * 255.0 * k };
                         }
                     }
                 }
@@ -945,6 +1010,52 @@ mod tests {
         assert!(ra.color.chunks_exact(4).any(|p| p[0] != 0));
     }
 
+    #[test]
+    fn a_lamp_lights_the_surface_near_it_up_to_its_own_colour_and_leaves_the_rest_alone() {
+        let tex = Texture::solid([200, 200, 200, 255]);
+        let dim = [0.3; 3];
+        // a wall 10 m ahead, 40 m wide, dimly lit
+        fn wall<'a>(b: &mut Batch<'a>, tex: &'a Texture, dim: [f32; 3]) {
+            b.quad(tex, [vert(v3(-20.0, 10.0, 10.0), 0.0, 0.0, dim), vert(v3(20.0, 10.0, 10.0), 1.0, 0.0, dim), vert(v3(20.0, 10.0, -10.0), 1.0, 1.0, dim), vert(v3(-20.0, 10.0, -10.0), 0.0, 1.0, dim)], Blend::Opaque);
+        }
+        let mut plain = Batch::new(128, 64, cam());
+        wall(&mut plain, &tex, dim);
+        let mut lit = Batch::new(128, 64, cam());
+        // a white lamp 4 m in front of the wall, 5 m left of the middle, reaching 8 m
+        lit.set_lamps(&[Lamp { p: v3(-5.0, 6.0, 0.0), r: 8.0, col: [1.0; 3] }]);
+        wall(&mut lit, &tex, dim);
+        let (mut a, mut b) = (Renderer::new(128, 64), Renderer::new(128, 64));
+        a.execute(&plain);
+        b.execute(&lit);
+        let at = |r: &Renderer, x: usize| r.color[(32 * 128 + x) * 4];
+        let base = at(&a, 64);
+        assert_eq!(base, (200.0f32 * 0.3) as u8);
+        // the wall point nearest the lamp is x = -5 m: 128 px for 20 m at y = 10 means 6.4 px/m... find it by brightness
+        let (best, _) = (0..128).map(|x| (x, at(&b, x))).max_by_key(|(_, v)| *v).unwrap();
+        assert!(at(&b, best) > base + 60, "the lamp brightens the wall beside it: {} against {}", at(&b, best), base);
+        assert!(at(&b, best) <= 200, "never brighter than the surface's own colour: {}", at(&b, best));
+        assert!(best < 64, "on the lamp's side of the picture");
+        assert_eq!(at(&b, 127), at(&a, 127), "out of reach nothing changes");
+        // the lamp is the same whichever way the camera turns: only what it reaches is lit
+        let mut off = Batch::new(128, 64, cam());
+        off.set_lamps(&[Lamp { p: v3(-5.0, 6.0, 0.0), r: 8.0, col: [0.0; 3] }]);
+        wall(&mut off, &tex, dim);
+        let mut c = Renderer::new(128, 64);
+        c.execute(&off);
+        assert_eq!(a.color, c.color, "a lamp with no colour is no lamp");
+    }
+
+    #[test]
+    fn only_the_nearest_lamps_are_kept() {
+        let mut b = Batch::new(16, 16, cam());
+        let lamps: Vec<Lamp> = (0..10).map(|i| Lamp { p: v3(0.0, 10.0 + i as f32 * 20.0, 0.0), r: 5.0, col: [1.0; 3] }).collect();
+        b.set_lamps(&lamps);
+        let v = b.view_lamps();
+        assert_eq!(v.len(), MAX_LAMPS);
+        assert!(v.iter().all(|l| l.p.y < 10.0 + MAX_LAMPS as f32 * 20.0), "the nearest ones, in view space");
+        assert!(lamp_gain(0.0, 8.0) > 0.99 && lamp_gain(8.0, 8.0) == 0.0 && lamp_gain(4.0, 8.0) > 0.4 && lamp_gain(4.0, 8.0) < 0.6);
+    }
+
     fn lit_pixels(r: &Renderer) -> usize {
         r.color.chunks_exact(4).filter(|p| p[0] != 0 || p[1] != 0 || p[2] != 0).count()
     }
@@ -1000,6 +1111,32 @@ mod tests {
         }
         // blended shapes (ghosts, glass, shadows) are seen from both sides
         assert!(shown(&ccw, v3(2.0, 2.0, 2.0), Blend::AdditiveK(128)) > 100);
+    }
+
+    #[test]
+    fn added_light_fades_out_in_fog_instead_of_taking_the_fog_colour() {
+        let tex = Texture::solid([255, 255, 255, 255]);
+        let l = [1.0; 3];
+        let quad_at = |y: f32| [vert(v3(-3.0, y, -3.0), 0.0, 0.0, l), vert(v3(-3.0, y, 3.0), 0.0, 1.0, l), vert(v3(3.0, y, 3.0), 1.0, 1.0, l), vert(v3(3.0, y, -3.0), 1.0, 0.0, l)];
+        let fog = Some(Fog { color: [0.0, 0.5, 1.0], near: 5.0, far: 50.0 });
+        let centre = |r: &Renderer| {
+            let i = (32 * r.w + 32) * 4;
+            [r.color[i], r.color[i + 1], r.color[i + 2]]
+        };
+        let draw = |y: f32, blend: Blend| {
+            let mut b = Batch::new(64, 64, cam());
+            b.fog = fog;
+            b.quad(&tex, quad_at(y), blend);
+            centre(&run(&b))
+        };
+        // far inside the haze a light adds nothing (it does not add the blue of the haze either) ...
+        let far = draw(48.0, Blend::AdditiveK(255));
+        assert!(far[0] < 6 && far[1] < 6 && far[2] < 6, "{far:?}");
+        // ... near it adds in full, and a solid surface still turns into haze
+        let near = draw(3.0, Blend::AdditiveK(255));
+        assert!(near.iter().all(|c| *c > 240), "{near:?}");
+        let solid = draw(48.0, Blend::Opaque);
+        assert!(solid[2] > 200 && solid[0] < 40, "{solid:?}");
     }
 
     #[test]

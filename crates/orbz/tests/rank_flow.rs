@@ -238,3 +238,52 @@ fn course_scores_are_posted_by_digest_and_the_top_ten_comes_back_as_sent() {
     run_until_done(&mut it);
     assert_eq!(log.lock().unwrap()[1].body, format!("d=cscore^{}^Pit^0^", h));
 }
+
+/// What the game script tells the server at the end of an online match: the scores its own scoreboard showed.
+#[test]
+fn a_player_reports_the_final_scores_it_saw_but_not_in_solo_play_as_host_or_with_a_bot() {
+    let (port, log) = fake_server();
+    let mut it = interp(port);
+    // only the function itself: the rest of the client's game script needs the whole GUI
+    let src = include_str!("../scripts/base/fps/client/scripts/game.cs");
+    let from = src.find("function clientReportScores()").expect("the client reports scores");
+    let to = src[from + 10..].find("\nfunction ").map(|n| from + 10 + n).unwrap_or(src.len());
+    it.eval_str(&src[from..to]);
+    it.eval_str("function witnessResponse() { $done = 1; }");
+    let players = |it: &mut Interp, host_is_me: bool, bot: bool| {
+        it.eval_str(&format!(
+            "$Client::singlePlayer = 0; $rankServerId = 7; $nbrPlayers = 4;
+             $playerName[0] = \"alice\"; $playerScore[0] = 100; $playerIsLocal[0] = {}; $playerIsHost[0] = {}; $playerIsBot[0] = 0; $playerSpectator[0] = 0;
+             $playerName[1] = \"bob\"; $playerScore[1] = 50; $playerIsLocal[1] = {}; $playerIsHost[1] = 0; $playerIsBot[1] = {}; $playerSpectator[1] = 0;
+             $playerName[2] = \"carl\"; $playerScore[2] = 20; $playerIsLocal[2] = 0; $playerIsHost[2] = 0; $playerIsBot[2] = 0; $playerSpectator[2] = 0;
+             $playerName[3] = \"watcher\"; $playerScore[3] = 0; $playerIsLocal[3] = 0; $playerIsHost[3] = 0; $playerIsBot[3] = 0; $playerSpectator[3] = 1;",
+            if host_is_me { 1 } else { 0 },
+            if host_is_me { 1 } else { 0 },
+            if host_is_me { 0 } else { 1 },
+            if bot { 1 } else { 0 },
+        ));
+    };
+    let settle = |it: &mut Interp| {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(300) {
+            pump(it);
+            it.advance_time(t0.elapsed().as_millis() as u64);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // a plain player: who played and what each had, without the spectator
+    players(&mut it, false, false);
+    it.eval_str("clientReportScores();");
+    run_until_done(&mut it);
+    assert_eq!(log.lock().unwrap()[0].body, "d=witness^0^3^alice^100^bob^50^carl^20");
+    let n = log.lock().unwrap().len();
+    // the host posts the result itself; solo play and a match with a bot are not ranked; a guest has no account to report for
+    players(&mut it, true, false);
+    it.eval_str("clientReportScores();");
+    players(&mut it, false, true);
+    it.eval_str("clientReportScores();");
+    players(&mut it, false, false);
+    it.eval_str("$Client::singlePlayer = 1; clientReportScores(); $Client::singlePlayer = 0; $rankServerId = 0; clientReportScores();");
+    settle(&mut it);
+    assert_eq!(log.lock().unwrap().len(), n, "nothing else was sent");
+}

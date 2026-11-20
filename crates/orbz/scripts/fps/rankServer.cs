@@ -32,6 +32,19 @@ function rankServer::postMatch(%this, %crc, %platform, %duration, %rounds, %play
     %this.startRequest(%query, %callback);
 }
 
+// What a player (not the host) saw as the final scores of a match, for the server to compare with the host's result.
+// %scores is "name^score^name^score..."; the course checksum is not known to a client, so 0 is sent.
+function rankServer::postWitness(%this, %count, %scores, %callback)
+{
+    %query = "witness^0^" @ %count @ "^" @ %scores;
+    %this.startRequest(%query, %callback);
+}
+
+function witnessResponse()
+{
+    // nothing to do: the report is for the server's own checks
+}
+
 function rankServer::sendPassword(%this, %name, %callback)
 {
     %query = "getpass^" @ %name;
