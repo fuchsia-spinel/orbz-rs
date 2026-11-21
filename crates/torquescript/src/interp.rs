@@ -748,9 +748,9 @@ impl Interp {
         }
         let drive = rel.len() >= 2 && rel.as_bytes()[1] == b':';
         if rel.starts_with('/') || drive {
-            // an absolute name is only good when it already points into one of the folders
+            // an absolute name (`/x`, or `C:/x` on Windows, where the game's own folders are absolute) is only good when it already points into one of them
             let p = PathBuf::from(&rel);
-            return if !drive && self.roots.iter().any(|r| p.starts_with(r)) && p.is_file() { Some(p) } else { None };
+            return if self.roots.iter().any(|r| p.starts_with(r)) && p.is_file() { Some(p) } else { None };
         }
         for root in &self.roots {
             let direct = root.join(&rel);
