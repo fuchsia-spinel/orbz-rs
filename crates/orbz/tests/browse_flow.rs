@@ -255,3 +255,33 @@ fn a_port_in_use_is_refused_so_the_script_tries_the_next() {
     let (mut it, _) = host("x");
     assert_eq!(it.eval_str(&format!("return setNetPort({});", port)).as_num(), 0.0);
 }
+
+#[test]
+fn a_game_that_moves_to_its_lan_address_between_two_passes_is_stored_once() {
+    // The search runs the Internet query and then the LAN one; the game's own list merges the two answers for one game into
+    // one entry whose address can change in between. The script must not keep both.
+    let mut it = Interp::new();
+    it.register_fn("getservercount", |it, _| it.get_global("T::n"));
+    it.register_fn("setserverinfo", |it, a| {
+        let i = a.first().map(|v| v.as_num()).unwrap_or(0.0) as usize;
+        let addr = it.get_global(&format!("T::addr{}", i));
+        it.set_global("ServerInfo::Address", addr);
+        Value::default()
+    });
+    let (src, _) = (include_str!("../scripts/base/fps/client/scripts/masterServer.cs"), ());
+    it.eval_str(src);
+    it.eval_str("$masterServer_version = \"Any\"; $masterServer_queryInProgress = 1; $masterServer_count = 0;");
+    // first pass: the master's outside address
+    it.set_global("T::n", 1.0);
+    it.set_global("T::addr0", "IP:203.0.113.5:40000");
+    it.eval_str("masterServer_storeResults();");
+    assert_eq!(it.get_global("masterServer_count").as_num(), 1.0);
+    // second pass: the same game, now under the address that answered on the LAN, and another game
+    it.set_global("T::n", 2.0);
+    it.set_global("T::addr0", "IP:192.168.1.20:28000");
+    it.set_global("T::addr1", "IP:198.51.100.7:28000");
+    it.eval_str("masterServer_storeResults();");
+    assert_eq!(it.get_global("masterServer_count").as_num(), 2.0);
+    assert_eq!(it.get_global("masterServer_address0").as_string(), "IP:192.168.1.20:28000");
+    assert_eq!(it.get_global("masterServer_address1").as_string(), "IP:198.51.100.7:28000");
+}

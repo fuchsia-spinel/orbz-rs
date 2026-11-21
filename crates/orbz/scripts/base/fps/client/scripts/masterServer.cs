@@ -80,6 +80,11 @@ function masterServer_isCompatibleVersion(%version)
 
 function masterServer_storeResults()
 {
+    // The game's own list (getServerCount) holds everything found so far, the Internet and LAN answers of one search together, and it
+    // merges one game found under two addresses into a single entry. The entry can move to the other address when the next
+    // answer arrives (the LAN address replaces the master's outside one: it has a real ping), so what an earlier pass stored
+    // is rebuilt from it rather than added to, or that game would be listed twice.
+    $masterServer_count = 0;
     for (%i = 0; %i < getServerCount(); %i++)
     {
         setServerInfo(%i);

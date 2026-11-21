@@ -748,10 +748,20 @@ impl Interp {
         }
         let drive = rel.len() >= 2 && rel.as_bytes()[1] == b':';
         if rel.starts_with('/') || drive {
-            // an absolute name (`/x`, or `C:/x` on Windows, where the game's own folders are absolute) is only good when it already points into one of them
+            // an absolute name (`/x`, or `C:/x` on Windows, where the game's own folders are absolute) that already points into one of the
+            // game's folders is good as it is
             let p = PathBuf::from(&rel);
-            return if self.roots.iter().any(|r| p.starts_with(r)) && p.is_file() { Some(p) } else { None };
+            if self.roots.iter().any(|r| p.starts_with(r)) && p.is_file() {
+                return Some(p);
+            }
+            // a drive name that is not inside them opens nothing
+            if drive {
+                return None;
+            }
         }
+        // anything else with a leading slash is relative to the game's folders: the scripts and the scene build names as
+        // `dir + "/" + name`, which for a file without a folder (a terrain's materials) is `/name`
+        let rel = rel.trim_start_matches('/').to_string();
         for root in &self.roots {
             let direct = root.join(&rel);
             if direct.is_file() {

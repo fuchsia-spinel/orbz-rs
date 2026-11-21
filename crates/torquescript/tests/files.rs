@@ -60,6 +60,10 @@ fn names_that_lead_out_of_the_games_folders_open_nothing_and_writes_stay_inside(
     assert!(it.find_file(base.join("secret.txt").to_str().unwrap()).is_none(), "an absolute name outside the folders");
     assert!(it.find_file(root.join("fps/ok.txt").to_str().unwrap()).is_some(), "an absolute name that is inside them");
     assert!(it.find_file("C:/Windows/win.ini").is_none());
+    // `dir + "/" + name` with no folder is `/name`: a file straight under a games folder (a terrain's material textures)
+    std::fs::write(root.join("grass.png"), "x").unwrap();
+    assert_eq!(it.find_file("/grass.png"), Some(root.join("grass.png")));
+    assert!(it.find_file("/secret.txt").is_none());
     // writes land under the first folder whatever the name says
     let w = it.write_path("../../outside.txt");
     assert!(w.starts_with(&root) && !w.to_string_lossy().contains(".."), "{w:?}");
