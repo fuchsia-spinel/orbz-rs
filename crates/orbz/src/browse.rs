@@ -78,6 +78,9 @@ impl BrowseState {
     pub fn link_for_tests(&self) -> Option<&Link> {
         self.link.as_ref()
     }
+    pub fn results_for_tests(&mut self) -> &mut Vec<Probed> {
+        &mut self.results
+    }
     pub fn agent_for_tests(&self) -> Option<Arc<HostAgent>> {
         self.agent.clone()
     }
@@ -250,6 +253,7 @@ pub fn parse_listi_reply(payload: &str) -> Result<Vec<Probed>, String> {
             protocol: PROTOCOL_VERSION,
             info,
             via_master: e[2] == "1",
+            listed_at: Some(SocketAddr::new(ip, port)),
         });
     }
     Ok(out)
@@ -260,7 +264,7 @@ fn merge_probed(listed: Vec<Probed>, direct: Vec<Probed>) -> Vec<Probed> {
     listed
         .into_iter()
         .map(|l| match direct.iter().find(|d| d.addr == l.addr) {
-            Some(d) => Probed { via_master: false, ..d.clone() },
+            Some(d) => Probed { via_master: false, listed_at: l.listed_at, ..d.clone() },
             None => Probed { via_master: true, ..l },
         })
         .collect()
@@ -276,10 +280,13 @@ fn add_result(results: &mut Vec<Probed>, p: Probed) {
         None => results.push(p),
         Some(i) => {
             let r = &results[i];
+            let listed_at = r.listed_at.or(p.listed_at);
             let better = if r.via_master != p.via_master { r.via_master } else { p.ping_ms < r.ping_ms && r.addr != p.addr };
             if better {
                 results[i] = p;
             }
+            // whichever answer is kept, the master's address for the game is not lost
+            results[i].listed_at = listed_at;
         }
     }
 }
@@ -657,6 +664,10 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
     let server = it.get_global("pref::Net::RankServer").as_string();
     let target = parse_address(address).ok_or_else(|| format!("bad address {}", address))?;
     let st = state(it);
+    // A game the list shows at its LAN address is also listed at the master under another one. A direct connection is nobody's
+    // account to the host (it cannot tell who is joining), so such a game is joined through the master, which names the player;
+    // the LAN address is the way in only when that fails.
+    let listed = st.browse.results.iter().find(|r| r.addr == target).and_then(|r| r.listed_at).filter(|a| *a != target);
     let spec = |body: String| RequestSpec { method: Method::Post, path: "/v2/master".into(), query: None, body: body.into_bytes(), headers: Vec::new() };
     // without a login there is nobody to broker a path: only a host that can be reached directly will do
     let master = st.net.authed_request(&server, spec(String::new())).ok();
@@ -667,6 +678,7 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
     b.joining = true;
     b.link = None;
     let tx = b.join_tx.clone();
+    let punch_to = listed.unwrap_or(target);
     std::thread::Builder::new()
         .name("orbz-join".into())
         .spawn(move || {
@@ -680,7 +692,7 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
             };
             let r = match master {
                 None => direct(),
-                Some((cfg, base)) => (|| -> Result<Joined, Joined> {
+                Some((cfg, base)) => match (|| -> Result<Joined, Joined> {
                     let ask = |body: String| -> Result<String, Joined> {
                         let mut req = base.clone();
                         req.body = body.into_bytes();
@@ -690,7 +702,7 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
                     let natinfo = ask("d=natinfo".into())?;
                     let master = master_udp_address(&server, &natinfo).map_err(|e| fail(e, false))?;
                     let client = NatClient::bind(master, NAT_BIND_TIMEOUT).map_err(|e| fail(e.to_string(), false))?;
-                    let reply = ask(format!("d=punch^{}^{}^{:x}", target.ip(), target.port(), client.nonce))?;
+                    let reply = ask(format!("d=punch^{}^{}^{:x}", punch_to.ip(), punch_to.port(), client.nonce))?;
                     let f: Vec<&str> = reply.split('^').collect();
                     if f.first() != Some(&"1") {
                         if f.get(1) == Some(&"1") {
@@ -716,7 +728,11 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
                     let path = client.punch(token, host, relay, NAT_PUNCH_TIMEOUT).map_err(|e| fail(e.to_string(), e.kind() == std::io::ErrorKind::TimedOut))?;
                     let ticket = f.get(6).copied().unwrap_or("").to_string();
                     Ok(Joined::Open { path, key, token: Some(token), direct: None, ticket })
-                })(),
+                })() {
+                    // no way through the master: the LAN address still gets the player in (as a guest, nobody vouches for it)
+                    Err(e) if listed.is_some() => direct().map_err(|_| e),
+                    r => r,
+                },
             };
             let _ = tx.send(match r {
                 Ok(j) | Err(j) => j,
@@ -1004,7 +1020,7 @@ mod tests {
 
     fn probed(addr: &str, key: Option<[u8; 32]>, via_master: bool, ping: u32) -> Probed {
         let info = HostInfo { name: "Orbz Server".into(), host_key: key, ..Default::default() };
-        Probed { addr: addr.parse().unwrap(), ping_ms: ping, name: info.name.clone(), version_string: String::new(), protocol: PROTOCOL_VERSION, info, via_master }
+        Probed { addr: addr.parse().unwrap(), ping_ms: ping, name: info.name.clone(), version_string: String::new(), protocol: PROTOCOL_VERSION, info, via_master, listed_at: if via_master { Some(addr.parse().unwrap()) } else { None } }
     }
 
     #[test]
@@ -1051,6 +1067,29 @@ mod tests {
         add_result(&mut r, probed("203.0.113.5:40000", k, false, 1));
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].addr, "203.0.113.5:40000".parse().unwrap());
+    }
+
+    #[test]
+    fn the_masters_address_of_a_game_survives_the_merge_with_its_lan_answer() {
+        let k = Some([9u8; 32]);
+        for lan_first in [false, true] {
+            let mut r = Vec::new();
+            let (m, l) = (probed("203.0.113.5:40000", k, true, 80), probed("192.168.1.20:28000", k, false, 2));
+            if lan_first {
+                add_result(&mut r, l);
+                add_result(&mut r, m);
+            } else {
+                add_result(&mut r, m);
+                add_result(&mut r, l);
+            }
+            assert_eq!(r.len(), 1);
+            assert_eq!(r[0].addr, "192.168.1.20:28000".parse().unwrap());
+            assert_eq!(r[0].listed_at, Some("203.0.113.5:40000".parse().unwrap()), "lan_first={lan_first}");
+        }
+        // a game only the LAN knows has none
+        let mut r = Vec::new();
+        add_result(&mut r, probed("192.168.1.30:28000", None, false, 2));
+        assert_eq!(r[0].listed_at, None);
     }
 
     #[test]

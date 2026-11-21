@@ -190,6 +190,45 @@ fn a_hosted_game_is_listed_with_its_details_and_a_client_can_open_a_path_to_it()
     }
 }
 
+/// A game the list shows at its LAN address (here 127.0.0.2, the host's socket answers on all of loopback) is still joined through the
+/// master, so the host gets a ticket that names the player; a direct connection would make the player a guest and the match would not be ranked.
+#[test]
+fn a_game_shown_at_its_lan_address_is_joined_through_the_master() {
+    let Some(m) = master(&[]) else { return };
+    let (mut h, port) = host(&m, "Lan Host");
+    let mut c = game(&m, &m.client_tok);
+    browse_until_listed(&mut c);
+    {
+        let r = state(&mut c).browse.results_for_tests();
+        assert_eq!(r[0].listed_at, Some(format!("127.0.0.1:{}", port).parse().unwrap()));
+        r[0].addr = format!("127.0.0.2:{}", port).parse().unwrap(); // what the LAN search would have kept
+    }
+    c.eval_str("setServerInfo(0);");
+    let addr = c.get_global("ServerInfo::Address").as_string();
+    assert_eq!(addr, format!("IP:127.0.0.2:{}", port));
+    c.eval_str(&format!("connect(\"{}\", \"\", \"Player\", 0, 0);", addr));
+    let mut hello = None;
+    let t0 = Instant::now();
+    while hello.is_none() && t0.elapsed() < Duration::from_secs(20) {
+        for it in [&mut c, &mut h] {
+            orbz::netobj::pump(it);
+            let t = it.sim_time + 10;
+            it.advance_time(t);
+        }
+        for e in state(&mut h).browse.hub_for_tests().expect("hub").poll() {
+            if let HubEvent::Connected { hello: x, route, .. } = e {
+                assert!(matches!(route, Route::Nat(_)), "joined directly: {:?}", route);
+                hello = Some(x);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let hello = hello.expect("the host never saw the client");
+    let mut r = orbz_game::wire::Rd::new(&hello);
+    let _ = (r.u32(), r.str(), r.str(), r.str(), r.str());
+    assert_eq!(r.str().unwrap_or_default().split('.').count(), 5, "no join ticket in the hello");
+}
+
 #[test]
 fn joining_a_game_that_is_not_listed_says_so() {
     let Some(m) = master(&[]) else { return };

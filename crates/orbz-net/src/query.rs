@@ -411,6 +411,9 @@ pub struct Probed {
     /// True when the details come from the master server (the host sits behind a router and did not answer a direct
     /// ping): `ping_ms` is then the host's round trip to the master, not ours to the host.
     pub via_master: bool,
+    /// The address the master lists this game under, when it does (it can differ from `addr`: a game found on the LAN answers at
+    /// its LAN address). Joining through that address lets the master vouch for who is joining.
+    pub listed_at: Option<SocketAddr>,
 }
 
 /// Pings every address and asks for its game info; waits at most `timeout` in total. Servers that do not answer
@@ -461,7 +464,7 @@ pub fn probe(addrs: &[SocketAddr], timeout: Duration) -> io::Result<Vec<Probed>>
         if let (Some((protocol, version_string, _, name)), Some(mut info)) = (s.ping, s.info) {
             info.name = name.clone();
             info.version_string = version_string.clone();
-            out.push(Probed { addr: addrs[i], ping_ms: ping_ms[i], name, version_string, protocol, info, via_master: false });
+            out.push(Probed { addr: addrs[i], ping_ms: ping_ms[i], name, version_string, protocol, info, via_master: false, listed_at: None });
         }
     }
     Ok(out)
