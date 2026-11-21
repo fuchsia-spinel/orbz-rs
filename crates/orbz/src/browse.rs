@@ -78,6 +78,9 @@ impl BrowseState {
     pub fn link_for_tests(&self) -> Option<&Link> {
         self.link.as_ref()
     }
+    pub fn ticket_key_for_tests(&self) -> Option<[u8; 32]> {
+        self.ticket_key.lock().ok().and_then(|k| *k)
+    }
     pub fn results_for_tests(&mut self) -> &mut Vec<Probed> {
         &mut self.results
     }
@@ -667,7 +670,10 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
     // A game the list shows at its LAN address is also listed at the master under another one. A direct connection is nobody's
     // account to the host (it cannot tell who is joining), so such a game is joined through the master, which names the player;
     // the LAN address is the way in only when that fails.
-    let listed = st.browse.results.iter().find(|r| r.addr == target).and_then(|r| r.listed_at).filter(|a| *a != target);
+    let entry = st.browse.results.iter().find(|r| r.addr == target);
+    let listed = entry.and_then(|r| r.listed_at).filter(|a| *a != target);
+    // the host's key, when the game answered us directly (it is reachable here, and the key is what its answer said)
+    let lan_key = entry.filter(|r| !r.via_master).and_then(|r| r.info.host_key);
     let spec = |body: String| RequestSpec { method: Method::Post, path: "/v2/master".into(), query: None, body: body.into_bytes(), headers: Vec::new() };
     // without a login there is nobody to broker a path: only a host that can be reached directly will do
     let master = st.net.authed_request(&server, spec(String::new())).ok();
@@ -699,6 +705,18 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
                         let got = fetch(cfg.clone(), &server, req).map_err(|e| fail(e, false))?;
                         payload_of(&got).map_err(|e| fail(e, false))
                     };
+                    // A game on this network (the list showed it at the address that answered us, the master lists it under another): connect
+                    // straight to it, with a ticket from the master naming this player. An older master, or a host the list had only from the
+                    // master, goes the long way.
+                    if let (Some(_), Some(key)) = (listed, lan_key) {
+                        if let Ok(reply) = ask(format!("d=vouch^{}^{}", punch_to.ip(), punch_to.port())) {
+                            let f: Vec<&str> = reply.split('^').collect();
+                            if f.first() == Some(&"1") && f.get(1).map_or(false, |t| !t.is_empty()) {
+                                let path = NatPath::direct(target).map_err(|e| fail(e.to_string(), false))?;
+                                return Ok(Joined::Open { path, key: Some(key), token: None, direct: Some(target), ticket: f[1].to_string() });
+                            }
+                        }
+                    }
                     let natinfo = ask("d=natinfo".into())?;
                     let master = master_udp_address(&server, &natinfo).map_err(|e| fail(e, false))?;
                     let client = NatClient::bind(master, NAT_BIND_TIMEOUT).map_err(|e| fail(e.to_string(), false))?;
@@ -905,7 +923,15 @@ fn pump_game(it: &mut Interp) {
                             None => Identity::Refuse("CR_TICKET".into()),
                         }
                     }
-                    // a direct connection, or a host the master never gave a key: nobody vouches, so a guest
+                    // a direct connection: a player the master vouched for brings a ticket made for the direct route (session token 0); one
+                    // that brings none, or a host the master never gave a key, is nobody's account: a guest
+                    (Route::Direct(_), Some(key)) if ticket.is_some() => {
+                        let (now, slack) = ticket_clock(unix_now(), offset);
+                        match ticket.and_then(|t| orbz_net::ticket::verify_with(&key, 0, now, t, slack)) {
+                            Some(t) => Identity::Verified { id: t.id, rank: t.rank, name: t.name },
+                            None => Identity::Refuse("CR_TICKET".into()),
+                        }
+                    }
                     _ => Identity::Guest,
                 };
                 if let Err(code) = orbz_game::net::host_accept(it, peer, &hello, &addr, who) {

@@ -216,7 +216,7 @@ class MasterService:
             return "0^8"
         fn = {"types": self.v_types, "list": self.v_list, "heartbeat": self.v_heartbeat,
               "unlist": self.v_unlist, "listed": self.v_listed, "listi": self.v_listi,
-              "natinfo": self.v_natinfo, "punch": self.v_punch, "ticketkey": self.v_ticketkey}.get(verb)
+              "natinfo": self.v_natinfo, "punch": self.v_punch, "vouch": self.v_vouch, "ticketkey": self.v_ticketkey}.get(verb)
         if fn is None:
             return "0^-1"
         try:
@@ -434,6 +434,29 @@ class MasterService:
         body = "%d.%d.%d.%s" % (exp, pid, rank, nm)
         mac = hmac.new(key, ("orbz-ticket-v1|%016x|%s" % (token, body)).encode(), hashlib.sha256).hexdigest()
         return body + "." + mac
+
+    def v_vouch(self, f, ctx):
+        """vouch^ip^port -> 1^ticket^hostKeyHex : for a player who reaches a listed game directly (it is on the same network, so no
+        path is brokered). The master records the join like a punch does and signs a ticket the host accepts on a direct connection
+        (session token 0; a brokered path always has a real one, so the two are not interchangeable). Refusals as for punch: 1 not a
+        listed game, 2 malformed, 9 too many."""
+        ip = f[0] if f else ""
+        port = self._int(f[1] if len(f) > 1 else "", 0, 1, 65535)
+        if port == 0 or ip.count(".") != 3:
+            return "0^2"
+        if not self._rate(ctx, "punch", self.cfg.punch_per_account_per_min):
+            return "0^9"
+        now = self.clock()
+        with self.lock:
+            e = self.reg.entries.get((ip, port))
+            if e is None or e.info is None:
+                return "0^1"
+            owner, addr, key = e.owner, e.addr, e.extra.get("host_key", "")
+        self.on_join(owner, ctx.session.player_id, ctx.now)
+        ticket = self.make_ticket(self.ticket_key(owner, addr), 0, ctx.session.player_id,
+                                  self.rank_of(ctx.session.player_id, ctx.now), ctx.session.name)
+        log.info("vouch: account %d -> %s:%d", ctx.session.player_id, addr[0], addr[1])
+        return "1^%s^%s" % (ticket, key)
 
     def v_ticketkey(self, f, ctx):
         """ticketkey^port[^nonce] -> 1^keyHex^masterUnixTime : the key the host verifies join tickets with (its own listing only),

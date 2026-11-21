@@ -86,6 +86,9 @@ check(hs.get(("B-round1", "clientacct")) == ("0", "1") and hs.get(("B-round1", "
 check(kv(cs.get("B-round1", []), "balls") == "2", "new match: the client sees both balls")
 posts = [l.strip() for l in open(LOG)]
 print("master saw:", posts)
-check(len(posts) == 1 and "reply=1" in posts[0], "the host posted the match result and the rank service accepted it")
+# nobody shoots in this run, and the rank service refuses a match in which nothing happened (7); what matters here is that the host posted
+# both accounts (a player the master did not bring in would be refused with 8, a guest would not have been posted at all)
+check(len(posts) == 1 and "^2^1^0^0^2^0^0 reply=" in posts[0] and ("reply=1" in posts[0] or "reply=0^7" in posts[0]),
+      "the host posted the match result naming both accounts, and the rank service had nothing to refuse but the empty scores")
 print("RESULT", "FAILED" if failures else "OK")
 sys.exit(1 if failures else 0)

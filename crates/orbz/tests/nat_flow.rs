@@ -190,8 +190,9 @@ fn a_hosted_game_is_listed_with_its_details_and_a_client_can_open_a_path_to_it()
     }
 }
 
-/// A game the list shows at its LAN address (here 127.0.0.2, the host's socket answers on all of loopback) is still joined through the
-/// master, so the host gets a ticket that names the player; a direct connection would make the player a guest and the match would not be ranked.
+/// A game the list shows at its LAN address (here 127.0.0.2, the host's socket answers on all of loopback) is joined straight at that
+/// address, with a ticket from the master that names the player: a direct connection with none would make the player a guest and the
+/// match would not be ranked.
 #[test]
 fn a_game_shown_at_its_lan_address_is_joined_through_the_master() {
     let Some(m) = master(&[]) else { return };
@@ -217,7 +218,7 @@ fn a_game_shown_at_its_lan_address_is_joined_through_the_master() {
         }
         for e in state(&mut h).browse.hub_for_tests().expect("hub").poll() {
             if let HubEvent::Connected { hello: x, route, .. } = e {
-                assert!(matches!(route, Route::Nat(_)), "joined directly: {:?}", route);
+                assert!(matches!(route, Route::Direct(_)), "went the long way round: {:?}", route);
                 hello = Some(x);
             }
         }
@@ -226,7 +227,13 @@ fn a_game_shown_at_its_lan_address_is_joined_through_the_master() {
     let hello = hello.expect("the host never saw the client");
     let mut r = orbz_game::wire::Rd::new(&hello);
     let _ = (r.u32(), r.str(), r.str(), r.str(), r.str());
-    assert_eq!(r.str().unwrap_or_default().split('.').count(), 5, "no join ticket in the hello");
+    let ticket = r.str().unwrap_or_default();
+    assert_eq!(ticket.split('.').count(), 5, "no join ticket in the hello");
+    // the host can check it for the direct route (token 0) and it names the player
+    let key = state(&mut h).browse.ticket_key_for_tests().expect("the host has the master's key");
+    let t = orbz_net::ticket::verify(&key, 0, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), &ticket).expect("ticket checks out");
+    assert_eq!(t.name, "clientacct");
+    assert!(orbz_net::ticket::verify(&key, 7, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), &ticket).is_none());
 }
 
 #[test]

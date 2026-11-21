@@ -295,6 +295,27 @@ class Brokering(NatBase):
         self.assertFalse(self._ticket_check(key, token, ".".join(parts))[0])
         self.assertFalse(self._ticket_check(key, token, ticket, now=time.time() + 10000)[0])
 
+    def test_a_player_on_the_hosts_network_is_vouched_for_without_a_brokered_path(self):
+        """Joining a listed game directly (same LAN): the master still records who joined and signs a ticket for the direct route."""
+        h = self.hosted(host_key=bytes(range(32)))
+        key = bytes.fromhex(self.m("ticketkey^28000^%s" % h.hexnonce(), self.host_tok).split("^")[1])
+        r = self.m("vouch^127.0.0.1^%d" % h.port, self.client_tok).split("^")
+        self.assertEqual(r[0], "1", r)
+        self.assertEqual(r[2], bytes(range(32)).hex())
+        ok, pid, rank, name = self._ticket_check(key, 0, r[1])
+        self.assertTrue(ok)
+        self.assertEqual(name, "clientacct")
+        # a brokered path has a real token: this ticket is no good there, and nobody else's key checks it
+        self.assertFalse(self._ticket_check(key, 12345, r[1])[0])
+        self.assertFalse(self._ticket_check(bytes(32), 0, r[1])[0])
+        ids = {n: self.app.rank.db.scalar("SELECT id FROM players WHERE name = ?", (n,)) for n in ("hostacct", "clientacct")}
+        self.assertEqual([tuple(x) for x in self.app.rank.db.q("SELECT host, player FROM joins")], [(ids["hostacct"], ids["clientacct"])])
+        # refusals
+        self.assertEqual(self.m("vouch^127.0.0.1^%d" % (h.port + 1), self.client_tok), "0^1")
+        self.assertEqual(self.m("vouch^nonsense^%d" % h.port, self.client_tok), "0^2")
+        self.assertEqual(self.m("vouch^127.0.0.1", self.client_tok), "0^2")
+        self.assertEqual(self.m("vouch^127.0.0.1^%d" % h.port, "bad token"), "0^8")
+
     def test_ticket_key_is_the_listings_hosts_only(self):
         h = self.hosted()
         self.assertEqual(self.m("ticketkey^28000^%s" % h.hexnonce(), self.client_tok), "0^1")
