@@ -690,6 +690,7 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
         .spawn(move || {
             let fail = |m: String, t: bool| Joined::Failed { timed_out: t, message: m };
             let direct = || -> Result<Joined, Joined> {
+                eprintln!("orbz: joining {} directly, nobody vouches for the player (the match will not be ranked)", target);
                 // the host's key comes with its answer to a game-info query
                 let found = probe(&[target], PROBE_TIMEOUT).map_err(|e| fail(e.to_string(), false))?;
                 let key = found.first().ok_or_else(|| fail("The host did not answer.\nIs it running, and is the address right?".into(), true))?.info.host_key;
@@ -705,16 +706,18 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
                         let got = fetch(cfg.clone(), &server, req).map_err(|e| fail(e, false))?;
                         payload_of(&got).map_err(|e| fail(e, false))
                     };
-                    // A game on this network (the list showed it at the address that answered us, the master lists it under another): connect
-                    // straight to it, with a ticket from the master naming this player. An older master, or a host the list had only from the
-                    // master, goes the long way.
-                    if let (Some(_), Some(key)) = (listed, lan_key) {
-                        if let Ok(reply) = ask(format!("d=vouch^{}^{}", punch_to.ip(), punch_to.port())) {
-                            let f: Vec<&str> = reply.split('^').collect();
-                            if f.first() == Some(&"1") && f.get(1).map_or(false, |t| !t.is_empty()) {
+                    // A game that answered us directly (on this network, or reachable from outside): connect straight to it, with a ticket from
+                    // the master naming this player, if the master lists a game with that host key. A host the master does not know, an
+                    // older master, or a host the list had only from the master goes on to the brokered path below.
+                    if let Some(key) = lan_key {
+                        match ask(format!("d=vouch^{}", hex(&key))) {
+                            Ok(reply) if reply.starts_with("1^") && reply.split('^').nth(1).map_or(false, |t| !t.is_empty()) => {
+                                let ticket = reply.split('^').nth(1).unwrap_or("").to_string();
                                 let path = NatPath::direct(target).map_err(|e| fail(e.to_string(), false))?;
-                                return Ok(Joined::Open { path, key: Some(key), token: None, direct: Some(target), ticket: f[1].to_string() });
+                                eprintln!("orbz: joining {} directly, vouched for by the master", target);
+                                return Ok(Joined::Open { path, key: Some(key), token: None, direct: Some(target), ticket });
                             }
+                            other => eprintln!("orbz: the master would not vouch for {} ({:?}): going through it instead", target, other.as_ref().map_err(|_| "request failed")),
                         }
                     }
                     let natinfo = ask("d=natinfo".into())?;
@@ -745,10 +748,14 @@ fn start_join(it: &mut Interp, address: &str) -> Result<(), String> {
                     let key = f.get(5).and_then(|k| unhex32(k));
                     let path = client.punch(token, host, relay, NAT_PUNCH_TIMEOUT).map_err(|e| fail(e.to_string(), e.kind() == std::io::ErrorKind::TimedOut))?;
                     let ticket = f.get(6).copied().unwrap_or("").to_string();
+                    eprintln!("orbz: joining {} through the master (path {})", punch_to, if relay { "relayed" } else { "punched" });
                     Ok(Joined::Open { path, key, token: Some(token), direct: None, ticket })
                 })() {
                     // no way through the master: the LAN address still gets the player in (as a guest, nobody vouches for it)
-                    Err(e) if listed.is_some() => direct().map_err(|_| e),
+                    Err(e) if listed.is_some() => {
+                        eprintln!("orbz: no way through the master to {}: joining directly as a guest, the match will not be ranked", target);
+                        direct().map_err(|_| e)
+                    }
                     r => r,
                 },
             };

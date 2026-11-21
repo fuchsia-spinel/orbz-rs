@@ -436,19 +436,28 @@ class MasterService:
         return body + "." + mac
 
     def v_vouch(self, f, ctx):
-        """vouch^ip^port -> 1^ticket^hostKeyHex : for a player who reaches a listed game directly (it is on the same network, so no
-        path is brokered). The master records the join like a punch does and signs a ticket the host accepts on a direct connection
-        (session token 0; a brokered path always has a real one, so the two are not interchangeable). Refusals as for punch: 1 not a
-        listed game, 2 malformed, 9 too many."""
-        ip = f[0] if f else ""
-        port = self._int(f[1] if len(f) > 1 else "", 0, 1, 65535)
-        if port == 0 or ip.count(".") != 3:
-            return "0^2"
+        """vouch^hostKeyHex  or  vouch^ip^port -> 1^ticket^hostKeyHex : for a player who reaches a listed game directly (it is on the same
+        network, so no path is brokered). The game is named by the host's key (what a LAN search learns from the host itself) or by the
+        address the master lists it under. The master records the join like a punch does and signs a ticket the host accepts on a direct
+        connection (session token 0; a brokered path always has a real one, so the two are not interchangeable).
+        Refusals as for punch: 1 not a listed game, 2 malformed, 9 too many."""
+        first = f[0].strip().lower() if f else ""
+        by_key = re.fullmatch(r"[0-9a-f]{64}", first) is not None
+        if by_key:
+            ip, port = "", 0
+        else:
+            ip = first
+            port = self._int(f[1] if len(f) > 1 else "", 0, 1, 65535)
+            if port == 0 or ip.count(".") != 3:
+                return "0^2"
         if not self._rate(ctx, "punch", self.cfg.punch_per_account_per_min):
             return "0^9"
-        now = self.clock()
         with self.lock:
-            e = self.reg.entries.get((ip, port))
+            if by_key:
+                hits = [e for e in self.reg.entries.values() if e.info is not None and e.extra.get("host_key") == first]
+                e = max(hits, key=lambda x: x.last_heartbeat) if hits else None
+            else:
+                e = self.reg.entries.get((ip, port))
             if e is None or e.info is None:
                 return "0^1"
             owner, addr, key = e.owner, e.addr, e.extra.get("host_key", "")

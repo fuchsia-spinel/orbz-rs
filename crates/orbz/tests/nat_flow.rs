@@ -135,6 +135,9 @@ fn a_hosted_game_is_listed_with_its_details_and_a_client_can_open_a_path_to_it()
     assert_eq!(c.get_global("ServerInfo::PlayerCount").as_num(), 3.0);
     let addr = c.get_global("ServerInfo::Address").as_string();
     assert_eq!(addr, format!("IP:127.0.0.1:{}", port), "the master lists the mapping it saw for the game socket");
+    // a game that answers us directly is joined directly (see the LAN test below); this one is a host behind a router that did not
+    // answer, so it is reached over the path the master brokers
+    state(&mut c).browse.results_for_tests()[0].via_master = true;
 
     // the client brokers a path, then opens an encrypted connection over it with the host's key from the master
     c.eval_str(&format!("connect(\"{}\", \"\", \"Player\", 0, 0);", addr));
@@ -194,7 +197,7 @@ fn a_hosted_game_is_listed_with_its_details_and_a_client_can_open_a_path_to_it()
 /// address, with a ticket from the master that names the player: a direct connection with none would make the player a guest and the
 /// match would not be ranked.
 #[test]
-fn a_game_shown_at_its_lan_address_is_joined_through_the_master() {
+fn a_game_found_on_the_lan_is_joined_directly_with_a_ticket_from_the_master() {
     let Some(m) = master(&[]) else { return };
     let (mut h, port) = host(&m, "Lan Host");
     let mut c = game(&m, &m.client_tok);
@@ -203,6 +206,7 @@ fn a_game_shown_at_its_lan_address_is_joined_through_the_master() {
         let r = state(&mut c).browse.results_for_tests();
         assert_eq!(r[0].listed_at, Some(format!("127.0.0.1:{}", port).parse().unwrap()));
         r[0].addr = format!("127.0.0.2:{}", port).parse().unwrap(); // what the LAN search would have kept
+        r[0].listed_at = None; // a LAN-only search never saw the master's listing: the host's key alone has to do
     }
     c.eval_str("setServerInfo(0);");
     let addr = c.get_global("ServerInfo::Address").as_string();

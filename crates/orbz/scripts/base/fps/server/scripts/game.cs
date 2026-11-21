@@ -860,11 +860,16 @@ function sendMatchResults()
     // a bot in the match (now, or at any time since it began) means no ranking: there is no fair way to rate people against it
     if ($Game::botsInMatch)
     {
+        echo("Match results not posted: a bot played.");
         return;
     }
     if (%players > 1 && %registeredPlayers > 1)
     {
         rankServer.postMatch(getFileCRC($Game::missionFileName), $platform, %duration, $Game::totalRounds, %players, %scores, "postMatchResponse();");
+    }
+    else
+    {
+        echo("Match results not posted: " @ %registeredPlayers @ " of " @ %players @ " players have an account (a ranked match needs two; a player who joined without the master vouching for them is a guest).");
     }
 }
 

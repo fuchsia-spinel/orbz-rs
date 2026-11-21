@@ -310,6 +310,11 @@ class Brokering(NatBase):
         self.assertFalse(self._ticket_check(bytes(32), 0, r[1])[0])
         ids = {n: self.app.rank.db.scalar("SELECT id FROM players WHERE name = ?", (n,)) for n in ("hostacct", "clientacct")}
         self.assertEqual([tuple(x) for x in self.app.rank.db.q("SELECT host, player FROM joins")], [(ids["hostacct"], ids["clientacct"])])
+        # the same by the host's key, which a LAN search learns from the host itself
+        r2 = self.m("vouch^%s" % bytes(range(32)).hex(), self.client_tok).split("^")
+        self.assertEqual(r2[0], "1", r2)
+        self.assertTrue(self._ticket_check(key, 0, r2[1])[0])
+        self.assertEqual(self.m("vouch^%s" % bytes(range(1, 33)).hex(), self.client_tok), "0^1")    # no such game
         # refusals
         self.assertEqual(self.m("vouch^127.0.0.1^%d" % (h.port + 1), self.client_tok), "0^1")
         self.assertEqual(self.m("vouch^nonsense^%d" % h.port, self.client_tok), "0^2")
