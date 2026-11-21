@@ -193,7 +193,7 @@ fn a_hosted_game_is_listed_with_its_details_and_a_client_can_open_a_path_to_it()
     }
 }
 
-/// A game the list shows at its LAN address (here 127.0.0.2, the host's socket answers on all of loopback) is joined straight at that
+/// A game found on the LAN (the list has it as it answered us, without the master's listing) is joined straight at that
 /// address, with a ticket from the master that names the player: a direct connection with none would make the player a guest and the
 /// match would not be ranked.
 #[test]
@@ -205,12 +205,14 @@ fn a_game_found_on_the_lan_is_joined_directly_with_a_ticket_from_the_master() {
     {
         let r = state(&mut c).browse.results_for_tests();
         assert_eq!(r[0].listed_at, Some(format!("127.0.0.1:{}", port).parse().unwrap()));
-        r[0].addr = format!("127.0.0.2:{}", port).parse().unwrap(); // what the LAN search would have kept
-        r[0].listed_at = None; // a LAN-only search never saw the master's listing: the host's key alone has to do
+        // what a LAN-only search leaves: the game as it answered us, with no trace of the master's listing, so the host's key alone has to do
+        // (127.0.0.2 would be another address of the same host here, but macOS has only 127.0.0.1 on loopback)
+        r[0].listed_at = None;
+        assert!(!r[0].via_master);
     }
     c.eval_str("setServerInfo(0);");
     let addr = c.get_global("ServerInfo::Address").as_string();
-    assert_eq!(addr, format!("IP:127.0.0.2:{}", port));
+    assert_eq!(addr, format!("IP:127.0.0.1:{}", port));
     c.eval_str(&format!("connect(\"{}\", \"\", \"Player\", 0, 0);", addr));
     let mut hello = None;
     let t0 = Instant::now();
