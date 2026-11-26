@@ -306,9 +306,19 @@ pub fn tick(it: &mut Interp) {
             let alternating = it.get_field(id, "alternating").as_num() != 0.0;
             let mut gi = g.0.borrow_mut();
             let n = gi.node(id);
-            if n.abm.playing && total > 0 && now.saturating_sub(n.abm.last) >= 1000 / rate {
-                let steps = ((now - n.abm.last) * rate / 1000).max(1) as i32;
+            // Whole frames are taken out of the elapsed time and the remainder is kept. Dropping the remainder (resetting
+            // the clock at every step) made the animation slower the lower the screen's frame rate was: the power meter,
+            // 25 frames a second, ran at 15 to 24, so the same click timing gave a weaker shot at a high resolution.
+            let steps = if n.abm.playing && total > 0 {
+                n.abm.acc += now.saturating_sub(n.abm.last) * rate;
                 n.abm.last = now;
+                let s = (n.abm.acc / 1000) as i32;
+                n.abm.acc %= 1000;
+                s
+            } else {
+                0
+            };
+            if steps > 0 {
                 let d = if n.abm.dir == 0 { 1 } else { n.abm.dir };
                 let mut f = n.abm.frame + d * steps;
                 n.abm.dir = d;

@@ -32,6 +32,11 @@ pub struct Good {
     pub hit: bool,
 }
 
+/// Does a ball bounce off the stars and power-ups it scores? When false (the game's design: three stars in a row on one shot, a
+/// stack of stars above each other) a ball scores a target when it touches it and flies on through it, at full speed. A sticky ball
+/// still scores and drops (the exe zeroes its velocity at any object that is not terrain or interior).
+pub const TARGETS_BOUNCE: bool = false;
+
 #[derive(Clone, Debug)]
 pub struct BallState {
     pub vel: V3,
@@ -67,6 +72,8 @@ pub struct BallState {
     /// physics ticks the ball has spent moving since the last `setVelocity`. It stops counting when the ball stops, so a ball at
     /// rest has a steady state to compare (and to send): see `net::predict`
     pub k: u32,
+    /// stars and power-ups the ball has scored and is still overlapping: it flies through them (see [`TARGETS_BOUNCE`])
+    pub through: Vec<ObjId>,
 }
 
 impl Default for BallState {
@@ -94,6 +101,7 @@ impl Default for BallState {
             flight_ticks: 0,
             impulse: 0,
             k: 0,
+            through: Vec::new(),
         }
     }
 }
@@ -330,6 +338,11 @@ impl<'a> World<'a> {
         self
     }
 
+    /// Is this contact source a course target (a star or power-up, with a hull or as a sphere)?
+    fn is_target(&self, id: ObjId) -> bool {
+        self.solids.iter().any(|s| s.0 == id) || self.sc.statics.get(&id).map_or(false, |c| c.target)
+    }
+
     fn in_water(&self, p: V3) -> bool {
         self.water.iter().any(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && p.z >= lo.z && p.z < hi.z)
     }
@@ -532,6 +545,16 @@ pub fn advance(w: &World, p: &Params, st: &mut BallState, pos: &mut V3, ev: &mut
             *pos = *pos + step;
             let mut best: Option<(Option<ObjId>, V3, f32)> = None;
             for (src, hit) in w.contacts(*pos, r) {
+                if !TARGETS_BOUNCE && !st.sticky {
+                    if let Some(tid) = src.filter(|t| w.is_target(*t)) {
+                        // scored on the first touch, then not in the way: no push-out, no bounce
+                        if !st.through.contains(&tid) {
+                            st.through.push(tid);
+                            ev.push(Ev::Collision(src, true));
+                        }
+                        continue;
+                    }
+                }
                 if hit.depth > 0.0 {
                     *pos = *pos + hit.normal * hit.depth;
                 }
@@ -550,6 +573,16 @@ pub fn advance(w: &World, p: &Params, st: &mut BallState, pos: &mut V3, ev: &mut
         contacts += 1;
         // ---- contact response (0x4c4400)
         if st.sticky && !st.stuck {
+            if src.map_or(false, |s| w.is_target(s)) {
+                // a sticky ball never sticks to a star or power-up: it scores (the contact event reaches the script) and
+                // drops straight down, and nothing is left holding it in mid-air once the target fades out
+                if st.vel.len() >= 2.0 {
+                    ev.push(Ev::Collision(src, st.tick.saturating_sub(st.last_hit) < 7));
+                    st.last_hit = st.tick;
+                }
+                st.vel = V3::ZERO;
+                break;
+            }
             stop(st, ev);
             st.stuck = true;
             break;
@@ -576,6 +609,11 @@ pub fn advance(w: &World, p: &Params, st: &mut BallState, pos: &mut V3, ev: &mut
             st.vel = V3::ZERO;
         }
     }
+    if !st.through.is_empty() {
+        // a target the ball has left behind can be scored again by a later shot
+        let touched: Vec<ObjId> = w.contacts(*pos, r).into_iter().filter_map(|(s, _)| s).collect();
+        st.through.retain(|t| touched.contains(t));
+    }
     // ---- entering or leaving water
     let now = w.in_water(*pos);
     if now != st.under_water {
@@ -584,8 +622,16 @@ pub fn advance(w: &World, p: &Params, st: &mut BallState, pos: &mut V3, ev: &mut
     }
 }
 
-/// Star and power-up targets are solid: the ball bounces off them (the exe sweeps against type bit
-/// CourseTarget); teleportals, magnets and accelerators are triggers the ball passes through.
+/// Distance from the point `c` to the segment `a`..`b`.
+fn segment_dist(a: V3, b: V3, c: V3) -> f32 {
+    let d = b - a;
+    let l2 = d.dot(d);
+    let t = if l2 > 1e-9 { ((c - a).dot(d) / l2).clamp(0.0, 1.0) } else { 1.0 };
+    (c - (a + d * t)).len()
+}
+
+/// Star and power-up targets are solid for the ball's sweep (scored on touch, see [`TARGETS_BOUNCE`] for whether they also
+/// bounce it); teleportals, magnets and accelerators are triggers the ball passes through.
 fn solid_targets(it: &Interp, touch: &[(ObjId, V3, f32)]) -> Vec<(ObjId, V3, f32)> {
     touch
         .iter()
@@ -930,7 +976,9 @@ pub fn step(it: &mut Interp) {
             if all_solid.iter().any(|s| s.0 == *tid) {
                 continue; // reported by the bounce itself
             }
-            if (*c - pos).len() < BALL_RADIUS + reach * 0.85 {
+            // swept: at 225 m/s (an accelerator's shot) the ball moves 7 m a tick and can jump clean over a trigger
+            let d = if moved_by_script { (*c - pos).len() } else { segment_dist(start_pos, pos, *c) };
+            if d < BALL_RADIUS + reach * 0.85 {
                 now_touching.push(*tid);
                 if !b.touching.contains(tid) && !moved_by_script {
                     calls.push(Pending { target: id, func: "onCollision", args: vec![Value::from(id), Value::from(*tid), Value::from(0)] });
@@ -1006,6 +1054,47 @@ mod tests {
         }
         assert!(ev.iter().any(|e| matches!(e, Ev::Collision(Some(_), _))), "{ev:?}");
         assert!(st.vel.z > 0.0, "ball must be moving away");
+    }
+
+    #[test]
+    fn a_sticky_ball_scores_and_drops_off_a_star_but_sticks_to_the_ground() {
+        let sc = scene::SceneInner::default();
+        let mut w = world(&sc, vec![]);
+        w.solids = vec![(ObjId::from(7u32), v3(0.0, 0.0, 0.0), 1.0)];
+        let mut st = BallState { stopped: false, sticky: true, vel: v3(0.0, 0.0, -30.0), ..Default::default() };
+        let (mut pos, mut ev) = (v3(0.0, 0.0, 4.0), vec![]);
+        for _ in 0..8 {
+            advance(&w, &P, &mut st, &mut pos, &mut ev);
+        }
+        assert!(ev.iter().any(|e| matches!(e, Ev::Collision(Some(7), _))), "the star must see the hit: {ev:?}");
+        assert!(!st.stuck && !st.stopped, "a star never holds a sticky ball");
+        assert!(st.vel.z <= 0.0, "the ball drops, it does not bounce back");
+    }
+
+    #[test]
+    fn a_ball_scores_a_star_once_and_flies_on_through_it() {
+        let sc = scene::SceneInner::default();
+        let mut w = world(&sc, vec![]);
+        w.solids = vec![(ObjId::from(7u32), v3(0.0, 0.0, 0.0), 1.0), (ObjId::from(8u32), v3(0.0, 0.0, -6.0), 1.0)];
+        let mut st = BallState { stopped: false, vel: v3(0.0, 0.0, -30.0), ..Default::default() };
+        let (mut pos, mut ev) = (v3(0.0, 0.0, 4.0), vec![]);
+        for _ in 0..12 {
+            advance(&w, &P, &mut st, &mut pos, &mut ev);
+        }
+        let hits: Vec<_> = ev.iter().filter_map(|e| if let Ev::Collision(Some(i), _) = e { Some(*i) } else { None }).collect();
+        assert_eq!(hits, vec![7, 8], "each star scores once, in order: {ev:?}");
+        assert!(st.vel.z < -30.0, "the ball keeps its speed: {:?}", st.vel);
+        assert!(pos.z < -8.0, "and ends up past both stars: {pos:?}");
+        assert!(st.through.is_empty(), "nothing is remembered once the ball has left them");
+    }
+
+    #[test]
+    fn a_fast_ball_cannot_jump_over_a_trigger_between_two_ticks() {
+        // 225 m/s is 7.2 m a tick; a reach of 3 m is passed within one tick
+        let (a, b, c) = (v3(0.0, 0.0, 0.0), v3(0.0, 7.2, 0.0), v3(0.5, 3.6, 0.0));
+        assert!(segment_dist(a, b, c) < 0.6);
+        assert!((v3(0.5, 3.6, 0.0) - b).len() > 3.0, "the end point alone is too far away to see it");
+        assert!((segment_dist(a, a, c) - (c - a).len()).abs() < 1e-5);
     }
 
     #[test]

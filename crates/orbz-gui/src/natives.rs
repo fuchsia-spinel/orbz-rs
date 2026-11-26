@@ -282,6 +282,7 @@ pub fn install(it: &mut Interp, screen: Pt, follow_prefs: bool) {
             nd.abm.playing = play;
             if play {
                 nd.abm.last = now;
+                nd.abm.acc = 0;
                 if nd.abm.dir == 0 {
                     nd.abm.dir = 1;
                 }
@@ -295,6 +296,7 @@ pub fn install(it: &mut Interp, screen: Pt, follow_prefs: bool) {
         let nd = gi.node(this);
         nd.abm.frame = 0;
         nd.abm.dir = 1;
+        nd.abm.acc = 0;
         gi.repaint = true;
         Value::empty()
     });
@@ -485,20 +487,34 @@ pub fn install(it: &mut Interp, screen: Pt, follow_prefs: bool) {
         nd.selected = None;
         Value::empty()
     });
+    // Selecting a row, by a script or by a click, calls the list's `onSelect(%this, %id, %text)` (GuiTextListCtrl::onCellSelected).
+    // Without it the search screen never filled its player and details panels: only `searchHostList::onSelect` does.
     it.register_method("GuiTextListCtrl", "setSelectedById", |it, this, args| {
         let id = n(args, 0) as i32;
-        let g = gui(it);
-        let mut gi = g.0.borrow_mut();
-        let nd = gi.node(this);
-        nd.selected = nd.rows.iter().position(|r| r.id == id);
+        let picked = {
+            let g = gui(it);
+            let mut gi = g.0.borrow_mut();
+            let nd = gi.node(this);
+            nd.selected = nd.rows.iter().position(|r| r.id == id);
+            nd.selected.map(|i| (nd.rows[i].id, nd.rows[i].text.clone()))
+        };
+        if let Some((rid, text)) = picked {
+            fire_select(it, this, rid, text);
+        }
         Value::empty()
     });
     it.register_method("GuiTextListCtrl", "setSelectedRow", |it, this, args| {
         let i = n(args, 0) as usize;
-        let g = gui(it);
-        let mut gi = g.0.borrow_mut();
-        let nd = gi.node(this);
-        nd.selected = if i < nd.rows.len() { Some(i) } else { None };
+        let picked = {
+            let g = gui(it);
+            let mut gi = g.0.borrow_mut();
+            let nd = gi.node(this);
+            nd.selected = if i < nd.rows.len() { Some(i) } else { None };
+            nd.selected.map(|i| (nd.rows[i].id, nd.rows[i].text.clone()))
+        };
+        if let Some((rid, text)) = picked {
+            fire_select(it, this, rid, text);
+        }
         Value::empty()
     });
     it.register_method("GuiTextListCtrl", "clearSelection", |it, this, _| {
@@ -552,6 +568,11 @@ pub fn install(it: &mut Interp, screen: Pt, follow_prefs: bool) {
     for m in ["sort", "sortNumerical"] {
         it.register_method("GuiTextListCtrl", m, |_, _, _| Value::empty());
     }
+}
+
+/// Tells a text list's script that a row was selected (the engine's `onSelect(id, text)` callback).
+pub(crate) fn fire_select(it: &mut Interp, list: ObjId, id: i32, text: String) {
+    it.call_method_opt(list, "onselect", &[Value::from(id as f64), Value::from(text)]);
 }
 
 /// What a click on a button does (`GuiControl::onAction`): run its `command` if it has one, otherwise call the script's

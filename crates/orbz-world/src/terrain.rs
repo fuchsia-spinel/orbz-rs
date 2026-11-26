@@ -177,12 +177,14 @@ impl Terrain {
         let mut order: Vec<(f32, usize, usize)> = Vec::new();
         for cy in 0..chunks {
             for cx in 0..chunks {
-                let c = self.chunk_center(cx, cy);
-                let radius = CHUNK as f32 * self.square * 0.75 + 40.0;
-                if !r.sphere_visible(c, radius) {
+                // the bounding sphere must hold the chunk's whole height range: a cliff wall (a pit in the middle of a
+                // hill) is far taller than the chunk is wide, and a sphere around the middle sample alone loses its foot
+                // or its top, so the wall vanished from a camera standing next to it
+                let (bc, radius) = self.chunk_bounds(cx, cy);
+                if !r.sphere_visible(bc, radius) {
                     continue;
                 }
-                order.push(((c - cams).len(), cx, cy));
+                order.push(((self.chunk_center(cx, cy) - cams).len(), cx, cy));
             }
         }
         order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
@@ -233,6 +235,29 @@ impl Terrain {
     /// Forget the built chunk meshes (after the shadows or the heights changed).
     pub fn clear_cache(&self) {
         self.cache.lock().unwrap().clear();
+    }
+
+    /// Bounding sphere (centre, radius) of every triangle a chunk can draw at any level of detail: the box of the chunk's
+    /// squares and of the heights at their corners (vertices on a shared edge are snapped between samples of that edge,
+    /// which never leaves their range).
+    fn chunk_bounds(&self, cx: usize, cy: usize) -> (V3, f32) {
+        let (x0, y0) = (cx * CHUNK, cy * CHUNK);
+        let (mut lo, mut hi) = (u16::MAX, 0u16);
+        for y in y0..=y0 + CHUNK {
+            for x in x0..=x0 + CHUNK {
+                let h = self.heights[(y & 255) * BLOCK + (x & 255)];
+                lo = lo.min(h);
+                hi = hi.max(h);
+            }
+        }
+        let half = CHUNK as f32 * self.square * 0.5;
+        let hz = (hi - lo) as f32 * (1.0 / 64.0);
+        let c = v3(
+            self.origin.x + x0 as f32 * self.square + half,
+            self.origin.y + y0 as f32 * self.square + half,
+            self.origin.z + (lo as f32 + hi as f32) * (1.0 / 64.0),
+        );
+        (c, (2.0 * half * half + hz * hz).sqrt() + 1.0)
     }
 
     fn chunk_center(&self, cx: usize, cy: usize) -> V3 {
@@ -433,6 +458,31 @@ mod tests {
         assert!(take_dead_meshes().len() > 10);
         assert!(frame() == fresh);
         assert!(fresh.chunks_exact(4).any(|p| p[1] > 100));
+    }
+
+    /// A pit in a hill: its wall is taller than the chunk is wide. Looking sideways at the wall from the bottom of the pit must
+    /// still draw the chunks that hold it (the culling sphere used to be centred on one height sample and 88 m wide).
+    #[test]
+    fn a_tall_cliff_is_not_culled_from_beside_it() {
+        let mut t = bumpy();
+        // flat 100 m plateau with a 150 m deep square pit, 5 squares wide, in chunk (16, 16)
+        for y in 0..BLOCK {
+            for x in 0..BLOCK {
+                let pit = (130..135).contains(&x) && (130..135).contains(&y);
+                t.heights[y * BLOCK + x] = ((if pit { 0.0 } else { 150.0 }) * 32.0) as u16;
+            }
+        }
+        t.square = 8.0;
+        t.origin = v3(0.0, 0.0, 0.0);
+        let (c, r) = t.chunk_bounds(16, 16);
+        // the wall's top, its foot and the pit's far corner are all inside the sphere
+        for p in [v3(128.0 * 8.0, 128.0 * 8.0, 150.0), v3(133.0 * 8.0, 133.0 * 8.0, 0.0), v3(136.0 * 8.0, 136.0 * 8.0, 150.0)] {
+            assert!((p - c).len() <= r, "{p:?} is outside the chunk's bounding sphere ({c:?}, {r})");
+        }
+        let eye = v3(132.0 * 8.0, 132.0 * 8.0, 5.0);
+        let cam = Camera { xf: Xform::look_at(eye, v3(137.0 * 8.0, 132.0 * 8.0, 40.0)), fov: 60f32.to_radians(), near: 0.5, far: 3000.0 };
+        let b = Batch::new(120, 120, cam);
+        assert!(b.sphere_visible(c, r), "the pit's wall was culled from inside the pit");
     }
 
     /// Chunks outside the view are not drawn (a camera looking away sees none).

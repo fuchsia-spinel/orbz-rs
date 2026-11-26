@@ -43,6 +43,9 @@ pub struct AnimBmp {
     pub frame: i32,
     pub dir: i32,
     pub last: u64,
+    /// time not yet turned into frames, in thousandths of a frame (elapsed ms * frames per second): carried from one screen
+    /// frame to the next so the animation runs at its own rate whatever the screen's frame rate is
+    pub acc: u64,
 }
 
 /// A `GuiClockHud`: counts down from `total_ms` or up from zero, shown as mm:ss.

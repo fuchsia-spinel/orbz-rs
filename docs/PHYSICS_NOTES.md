@@ -1,0 +1,48 @@
+# Physics notes (Rise Above transporter shot, shot power, sticky shot)
+
+What was found and changed, and what is still an approximation. None of it could be built or run when it was written: run the
+unit tests and play Rise Above before committing to it.
+
+## Rise Above: the accelerator ("super shot transporter") shot hit one star, then missed the other two
+
+Facts from `riseabove.mis`:
+
+- The four end accelerators at (+-200, +-380, 1000) have `power = 225` and fire along +-Y.
+- On the adjacent platform (x = +-200) three stars sit on one arc: (200, -119, 981), the bonus star (200, 0, 984.8), (200, 119, 981).
+  The heights fit a ballistic arc with the port's gravity (3 * 9.81 m/s^2) at 225 m/s, apex at y = 0. The middle of the map also has a
+  stack of five stars 20 m apart above (0, 0). Neither can be hit "in succession" if the first star reflects the ball.
+- A pure ballistic flight from the accelerator reaches the first star at t = 1.12 s. Before the change the star was solid and the response
+  (`v += n * ((1 + 0.3) * vn + 0.05)`) sent the ball back at 30 % speed, so the second and third star were never reached.
+
+Changes (`crates/orbz-game/src/ball.rs`):
+
+- `TARGETS_BOUNCE = false`: a ball scores a star or power-up on the first touch (the usual `onCollision` event, so scoring, the hit
+  emitter and the fade are unchanged) and flies on through it at full speed. `BallState::through` remembers the targets it is
+  overlapping so one touch scores once. Set the constant to `true` for the old behaviour.
+- A sticky ball scores and drops (velocity zeroed). The exe does this for every object that is not terrain or interior (`FUN_004c4400`).
+- Accelerator, teleportal and magnet touches are now tested along the ball's path in the tick (`segment_dist`), not only at its end
+  point. At 225 m/s the ball moves 7.2 m per tick and could jump over a trigger.
+
+What the exe really does (decompile, `FUN_004c4720` / `FUN_004c4400`), for whoever continues:
+
+- Every contact whose object type lacks `0x8000` (ItemObjectType) goes through the bounce function, so stars appear to bounce in the exe
+  too. The exe sweeps a box (the ball's datablock has `radius = 0.02`; we use `BALL_RADIUS = 0.9`) and takes the contact normal from the
+  hit polygon's face. A flat star hit near its rim by that box deflects the ball very little, which is probably how the original map
+  works. We approximate that by not deflecting at all. If the original turns out to deflect a little, the place to change is the
+  `!TARGETS_BOUNCE` branch in `advance`.
+- Type mask values in the exe: CourseTarget `0x200000`, Ball `0x80000000`; `objs.rs::TYPE_MASKS` has them at bits 26 and 27. Scripts
+  only use the names, so nothing breaks, but a raw-number comparison would.
+
+## Shot power weaker at higher resolutions
+
+Cause (`orbz-gui`): the power meter is a `GuiAnimatedBitmapCtrl` at 25 frames/second. After each step the control reset its clock to "now" and
+threw away the part of the elapsed time that was not yet a whole frame. At 60 fps it advanced one frame per three screen frames (20 fps),
+at 30 fps one per two (15 fps). The lower the screen's frame rate (a bigger window on the software renderer), the slower the meter, and the same
+click timing gave a lower `%power`. It now keeps the remainder (`AnimBmp::acc`), so the meter runs at 25 frames/second at any frame rate.
+The server side (`shootBall`: camera direction * power) does not depend on the resolution.
+
+Still worth knowing:
+
+- `Kind::AnimButton` in `canvas.rs` has a similar frame clock (harmless for gameplay).
+- `orbz-game/src/lib.rs::tick` runs at most 8 physics ticks per screen frame and drops the rest. Below 4 frames/second the game slows
+  down (flight paths stay the same, the ball just moves slower in real time).

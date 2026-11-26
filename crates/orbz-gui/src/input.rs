@@ -252,10 +252,18 @@ fn press(it: &mut Interp, id: ObjId, p: Pt) {
         Kind::TextList => {
             let row_h = list_row_height(it, id);
             let idx = (lp.1 / row_h.max(1)) as usize;
-            let mut gi = g.0.borrow_mut();
-            let n = gi.node(id);
-            if idx < n.rows.len() && n.rows[idx].active {
-                n.selected = Some(idx);
+            let picked = {
+                let mut gi = g.0.borrow_mut();
+                let n = gi.node(id);
+                if idx < n.rows.len() && n.rows[idx].active {
+                    n.selected = Some(idx);
+                    Some((n.rows[idx].id, n.rows[idx].text.clone()))
+                } else {
+                    None
+                }
+            };
+            if let Some((rid, text)) = picked {
+                crate::natives::fire_select(it, id, rid, text);
             }
         }
         _ => {}
