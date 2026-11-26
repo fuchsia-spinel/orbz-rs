@@ -40,7 +40,8 @@ pub const PROTOCOL: u32 = 5;
 
 pub mod predict;
 pub const fn ghost_id(host: ObjId) -> ObjId {
-    GHOST_BASE + host
+    // an id that came off the wire can be anything: wrap rather than panic in a build that checks overflow
+    GHOST_BASE.wrapping_add(host)
 }
 pub fn is_ghost(id: ObjId) -> bool {
     id >= GHOST_BASE

@@ -1043,7 +1043,7 @@ mod tests {
     }
 
     #[test]
-    fn ball_bounces_off_a_solid_target() {
+    fn a_ball_that_touches_a_solid_target_scores_it_and_bounces_only_if_targets_bounce() {
         let sc = scene::SceneInner::default();
         let mut w = world(&sc, vec![]);
         w.solids = vec![(ObjId::from(7u32), v3(0.0, 0.0, 0.0), 1.0)];
@@ -1053,7 +1053,11 @@ mod tests {
             advance(&w, &P, &mut st, &mut pos, &mut ev);
         }
         assert!(ev.iter().any(|e| matches!(e, Ev::Collision(Some(_), _))), "{ev:?}");
-        assert!(st.vel.z > 0.0, "ball must be moving away");
+        if TARGETS_BOUNCE {
+            assert!(st.vel.z > 0.0, "ball must be moving away");
+        } else {
+            assert!(st.vel.z < -30.0, "the ball flies on through the target: {:?}", st.vel);
+        }
     }
 
     #[test]

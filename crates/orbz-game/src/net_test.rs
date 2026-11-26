@@ -504,7 +504,7 @@ mod predict_tests {
                 predict_step(&mut p.client);
                 self.cl += 32;
             }
-            objs(&p.client).0.borrow_mut().own_frac = (p.t - self.cl) as f32 / 32.0;
+            objs(&p.client).0.borrow_mut().own_frac = p.t.saturating_sub(self.cl) as f32 / 32.0;
             host_tick(&mut p.host);
             client_tick(&mut p.client);
             for o in std::mem::take(&mut mp(&p.host).0.borrow_mut().out) {
