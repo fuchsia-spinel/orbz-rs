@@ -193,7 +193,8 @@ struct BallRec {
     /// the ball's `setVelocity` counter and the ticks it has moved since (see `ball::BallState`)
     impulse: u8,
     k: u32,
-    /// what the tick's physics did: bit 0 touched ground or a building, 1 crossed the water surface, 2 and went in
+    /// what the tick's physics did: bit 0 touched ground or a building, 1 crossed the water surface, 2 and went in; bit 3 is not an
+    /// event but state: the ball was fired by an accelerator and flies through stars (`ball::BallState::pierce`)
     events: u8,
 }
 
@@ -428,7 +429,7 @@ fn ball_rec_of(it: &Interp, id: ObjId) -> BallRec {
         flags: (s.frozen as u8) | ((s.sticky as u8) << 1) | ((s.heavy as u8) << 2) | ((s.buoyant as u8) << 3) | ((s.magnetic as u8) << 4) | ((s.stopped as u8) << 5) | ((s.stuck as u8) << 6) | ((s.under_water as u8) << 7),
         impulse: s.impulse,
         k: s.k,
-        events: (s.terrain_contact as u8) | ((s.water_event.is_some() as u8) << 1) | (((s.water_event == Some(true)) as u8) << 2),
+        events: (s.terrain_contact as u8) | ((s.water_event.is_some() as u8) << 1) | (((s.water_event == Some(true)) as u8) << 2) | ((s.pierce as u8) << 3),
     })
 }
 

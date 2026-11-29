@@ -16,9 +16,17 @@ Facts from `riseabove.mis`:
 
 Changes (`crates/orbz-game/src/ball.rs`):
 
-- `TARGETS_BOUNCE = false`: a ball scores a star or power-up on the first touch (the usual `onCollision` event, so scoring, the hit
-  emitter and the fade are unchanged) and flies on through it at full speed. `BallState::through` remembers the targets it is
-  overlapping so one touch scores once. Set the constant to `true` for the old behaviour.
+- `TARGETS_BOUNCE`: with `false` a ball scores a star or power-up on the first touch (the usual `onCollision` event, so scoring, the
+  hit emitter and the fade are unchanged) and flies on through it at full speed. `BallState::through` remembers the targets it is
+  overlapping so one touch scores once. With `true` (the current setting) stars collide like any other solid and bounce the ball.
+  It was `false` for a while, but that made every non-sticky ball pass through every star, which broke ordinary star collisions, so
+  it is `true` again.
+- `BallState::pierce` keeps the Rise Above accelerator shot working: a ball that gets a velocity while it sits on an accelerator
+  (the script moves it to the accelerator's transform in `acceleratorHit` and calls `setVelocity` in `acceleratorExit`; `Ball::setVelocity`
+  checks for an `accelerator.dts` course target within 2 m) scores each star on the first touch and flies on through at full speed, even
+  with `TARGETS_BOUNCE = true`. The flag is cleared by the next `setVelocity` and when the ball stops. A sticky ball still scores and
+  drops. On the network the flag travels in bit 3 of `BallRec::events` (state, not an event; the dust and splash code only reads bits
+  0 to 2) so a client that predicts from the host's state flies through the stars too.
 - A sticky ball scores and drops (velocity zeroed). The exe does this for every object that is not terrain or interior (`FUN_004c4400`).
 - Accelerator, teleportal and magnet touches are now tested along the ball's path in the tick (`segment_dist`), not only at its end
   point. At 225 m/s the ball moves 7.2 m per tick and could jump over a trigger.

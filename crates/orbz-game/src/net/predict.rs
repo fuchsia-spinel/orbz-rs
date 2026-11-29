@@ -98,6 +98,7 @@ fn state_from(rec: &BallRec) -> BallState {
     st.stopped = rec.flags & 32 != 0;
     st.stuck = rec.flags & 64 != 0;
     st.under_water = rec.flags & 128 != 0;
+    st.pierce = rec.events & 8 != 0;
     st.k = rec.k;
     st.impulse = rec.impulse;
     st

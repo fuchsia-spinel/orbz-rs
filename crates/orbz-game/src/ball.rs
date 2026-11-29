@@ -32,10 +32,12 @@ pub struct Good {
     pub hit: bool,
 }
 
-/// Does a ball bounce off the stars and power-ups it scores? When false (the game's design: three stars in a row on one shot, a
-/// stack of stars above each other) a ball scores a target when it touches it and flies on through it, at full speed. A sticky ball
-/// still scores and drops (the exe zeroes its velocity at any object that is not terrain or interior).
-pub const TARGETS_BOUNCE: bool = false;
+/// Does a ball bounce off the stars and power-ups it scores? When true (the exe's behaviour: every contact whose object is not an
+/// item goes through the bounce function) a ball that touches a target scores it and is deflected by it like by any solid. When
+/// false a ball scores a target on the first touch and flies on through it at full speed. A ball fired by an accelerator does
+/// that whatever this says (`BallState::pierce`). A sticky ball scores and drops either way (the exe zeroes its velocity at any
+/// object that is not terrain or interior).
+pub const TARGETS_BOUNCE: bool = true;
 
 #[derive(Clone, Debug)]
 pub struct BallState {
@@ -74,6 +76,10 @@ pub struct BallState {
     pub k: u32,
     /// stars and power-ups the ball has scored and is still overlapping: it flies through them (see [`TARGETS_BOUNCE`])
     pub through: Vec<ObjId>,
+    /// fired by an accelerator (the Rise Above "super shot transporter"): scores every star it touches and flies on through
+    /// them at full speed, whatever [`TARGETS_BOUNCE`] says. Set by `setVelocity` when the ball sits on an accelerator, cleared by
+    /// the next `setVelocity` and when the ball stops
+    pub pierce: bool,
 }
 
 impl Default for BallState {
@@ -102,6 +108,7 @@ impl Default for BallState {
             impulse: 0,
             k: 0,
             through: Vec::new(),
+            pierce: false,
         }
     }
 }
@@ -157,8 +164,10 @@ pub fn install(it: &mut Interp) {
     });
     it.register_method("Ball", "setVelocity", |it, this, a| {
         let v = arg_v3(a, 0);
+        let pierce = on_accelerator(it, this);
         with(it, this, |b| {
             b.vel = v;
+            b.pierce = pierce;
             b.stopped = false;
             b.stuck = false;
             b.ground_checked = None;
@@ -441,7 +450,21 @@ pub enum Ev {
     FreeFall,
 }
 
+/// Is the ball sitting on an accelerator? The script places a ball it launches at the accelerator's transform (`acceleratorHit`)
+/// and sets its velocity from there (`acceleratorExit`), so a ball at an accelerator's position when it gets a velocity is being
+/// fired by it. An ordinary shot starts away from every accelerator.
+fn on_accelerator(it: &Interp, ball: ObjId) -> bool {
+    let p = get_xform(it, ball).p;
+    it.objects.iter().any(|(id, o)| {
+        !o.datablock
+            && o.class.eq_ignore_ascii_case("coursetarget")
+            && it.find_object(&it.get_field(*id, "dataBlock")).map_or(false, |db| it.get_field(db, "shapeFile").as_string().to_ascii_lowercase().contains("accelerator"))
+            && (get_xform(it, *id).p - p).len() < 2.0
+    })
+}
+
 fn stop(st: &mut BallState, ev: &mut Vec<Ev>) {
+    st.pierce = false;
     st.vel = V3::ZERO;
     st.stopped = true;
     ev.push(Ev::Stopped);
@@ -545,7 +568,7 @@ pub fn advance(w: &World, p: &Params, st: &mut BallState, pos: &mut V3, ev: &mut
             *pos = *pos + step;
             let mut best: Option<(Option<ObjId>, V3, f32)> = None;
             for (src, hit) in w.contacts(*pos, r) {
-                if !TARGETS_BOUNCE && !st.sticky {
+                if (!TARGETS_BOUNCE || st.pierce) && !st.sticky {
                     if let Some(tid) = src.filter(|t| w.is_target(*t)) {
                         // scored on the first touch, then not in the way: no push-out, no bounce
                         if !st.through.contains(&tid) {
@@ -1076,11 +1099,11 @@ mod tests {
     }
 
     #[test]
-    fn a_ball_scores_a_star_once_and_flies_on_through_it() {
+    fn a_ball_fired_by_an_accelerator_scores_each_star_once_and_flies_on_through_them() {
         let sc = scene::SceneInner::default();
         let mut w = world(&sc, vec![]);
         w.solids = vec![(ObjId::from(7u32), v3(0.0, 0.0, 0.0), 1.0), (ObjId::from(8u32), v3(0.0, 0.0, -6.0), 1.0)];
-        let mut st = BallState { stopped: false, vel: v3(0.0, 0.0, -30.0), ..Default::default() };
+        let mut st = BallState { stopped: false, pierce: true, vel: v3(0.0, 0.0, -30.0), ..Default::default() };
         let (mut pos, mut ev) = (v3(0.0, 0.0, 4.0), vec![]);
         for _ in 0..12 {
             advance(&w, &P, &mut st, &mut pos, &mut ev);
