@@ -77,7 +77,7 @@ pub struct BallState {
     /// stars and power-ups the ball has scored and is still overlapping: it flies through them (see [`TARGETS_BOUNCE`])
     pub through: Vec<ObjId>,
     /// fired by an accelerator (the Rise Above "super shot transporter"): scores every star it touches and flies on through
-    /// them at full speed, whatever [`TARGETS_BOUNCE`] says. Set by `setVelocity` when the ball sits on an accelerator, cleared by
+    /// them at full speed, whatever [`TARGETS_BOUNCE`] says. Stars only: a power-up still stops and bounces it. Set by `setVelocity` when the ball sits on an accelerator, cleared by
     /// the next `setVelocity` and when the ball stops
     pub pierce: bool,
 }
@@ -317,6 +317,9 @@ pub struct World<'a> {
     solids: Vec<(ObjId, V3, f32)>,
     /// hidden objects (collected power-ups, stars not in play) have no collision
     hidden: std::collections::HashSet<ObjId>,
+    /// the course targets that are stars (`startarget.dts`): the only targets an accelerator shot flies through
+    /// (`BallState::pierce`). Power-ups and every other solid still stop and bounce it
+    stars: std::collections::HashSet<ObjId>,
     /// ignore course targets (the camera only collides with scenery)
     scenery_only: bool,
     sc: &'a scene::SceneInner,
@@ -338,7 +341,14 @@ impl<'a> World<'a> {
                 (f != 0.0).then(|| (get_xform(it, *id).p, f))
             })
             .collect();
-        World { water: water_boxes(it), magnets, solids: Vec::new(), hidden: objs(it).0.borrow().hidden.clone(), scenery_only: false, sc }
+        let stars = it
+            .objects
+            .iter()
+            .filter(|(_, o)| !o.datablock && o.class.eq_ignore_ascii_case("coursetarget"))
+            .filter(|(id, _)| it.find_object(&it.get_field(**id, "dataBlock")).map_or(false, |db| it.get_field(db, "shapeFile").as_string().to_ascii_lowercase().contains("startarget")))
+            .map(|(id, _)| *id)
+            .collect();
+        World { water: water_boxes(it), magnets, solids: Vec::new(), hidden: objs(it).0.borrow().hidden.clone(), stars, scenery_only: false, sc }
     }
 
     /// The same world without the course targets, for the camera.
@@ -350,6 +360,11 @@ impl<'a> World<'a> {
     /// Is this contact source a course target (a star or power-up, with a hull or as a sphere)?
     fn is_target(&self, id: ObjId) -> bool {
         self.solids.iter().any(|s| s.0 == id) || self.sc.statics.get(&id).map_or(false, |c| c.target)
+    }
+
+    /// Is this contact source a star (not a power-up)?
+    fn is_star(&self, id: ObjId) -> bool {
+        self.stars.contains(&id)
     }
 
     fn in_water(&self, p: V3) -> bool {
@@ -568,8 +583,10 @@ pub fn advance(w: &World, p: &Params, st: &mut BallState, pos: &mut V3, ev: &mut
             *pos = *pos + step;
             let mut best: Option<(Option<ObjId>, V3, f32)> = None;
             for (src, hit) in w.contacts(*pos, r) {
-                if (!TARGETS_BOUNCE || st.pierce) && !st.sticky {
-                    if let Some(tid) = src.filter(|t| w.is_target(*t)) {
+                if !st.sticky {
+                    // with TARGETS_BOUNCE off every target is flown through; an accelerator shot flies through stars only, a
+                    // power-up (or anything else solid) still stops it
+                    if let Some(tid) = src.filter(|t| w.is_target(*t) && (!TARGETS_BOUNCE || (st.pierce && w.is_star(*t)))) {
                         // scored on the first touch, then not in the way: no push-out, no bounce
                         if !st.through.contains(&tid) {
                             st.through.push(tid);
@@ -1047,7 +1064,7 @@ mod tests {
     }
 
     fn world<'a>(sc: &'a scene::SceneInner, water: Vec<(V3, V3)>) -> World<'a> {
-        World { water, magnets: vec![], solids: vec![], hidden: Default::default(), scenery_only: false, sc }
+        World { water, magnets: vec![], solids: vec![], hidden: Default::default(), stars: Default::default(), scenery_only: false, sc }
     }
     const P: Params = Params { friction: 1.0, elasticity: 0.3, gravity_mod: 1.0, mass: 3.0 };
 
@@ -1103,6 +1120,7 @@ mod tests {
         let sc = scene::SceneInner::default();
         let mut w = world(&sc, vec![]);
         w.solids = vec![(ObjId::from(7u32), v3(0.0, 0.0, 0.0), 1.0), (ObjId::from(8u32), v3(0.0, 0.0, -6.0), 1.0)];
+        w.stars = [ObjId::from(7u32), ObjId::from(8u32)].into_iter().collect();
         let mut st = BallState { stopped: false, pierce: true, vel: v3(0.0, 0.0, -30.0), ..Default::default() };
         let (mut pos, mut ev) = (v3(0.0, 0.0, 4.0), vec![]);
         for _ in 0..12 {
@@ -1113,6 +1131,25 @@ mod tests {
         assert!(st.vel.z < -30.0, "the ball keeps its speed: {:?}", st.vel);
         assert!(pos.z < -8.0, "and ends up past both stars: {pos:?}");
         assert!(st.through.is_empty(), "nothing is remembered once the ball has left them");
+    }
+
+    #[test]
+    fn a_ball_fired_by_an_accelerator_flies_through_stars_but_bounces_off_a_power_up() {
+        let sc = scene::SceneInner::default();
+        let mut w = world(&sc, vec![]);
+        // a star at z = 0, a power-up (not in `stars`) at z = -6
+        w.solids = vec![(ObjId::from(7u32), v3(0.0, 0.0, 0.0), 1.0), (ObjId::from(9u32), v3(0.0, 0.0, -6.0), 1.0)];
+        w.stars = [ObjId::from(7u32)].into_iter().collect();
+        let mut st = BallState { stopped: false, pierce: true, vel: v3(0.0, 0.0, -30.0), ..Default::default() };
+        let (mut pos, mut ev) = (v3(0.0, 0.0, 4.0), vec![]);
+        for _ in 0..12 {
+            advance(&w, &P, &mut st, &mut pos, &mut ev);
+        }
+        let hits: Vec<_> = ev.iter().filter_map(|e| if let Ev::Collision(Some(i), _) = e { Some(*i) } else { None }).collect();
+        assert_eq!(hits.first().copied(), Some(ObjId::from(7u32)), "the star scores first: {ev:?}");
+        assert!(hits.contains(&ObjId::from(9u32)), "the power-up is touched and scores: {ev:?}");
+        assert!(st.vel.z > 0.0, "but it stops the ball like any solid: {:?}", st.vel);
+        assert!(pos.z > -6.0, "the ball did not end up past the power-up: {pos:?}");
     }
 
     #[test]
