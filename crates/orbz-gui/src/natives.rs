@@ -277,6 +277,10 @@ pub fn install(it: &mut Interp, screen: Pt, follow_prefs: bool) {
         it.register_method("GuiAnimatedBitmapCtrl", name, move |it, this, _| {
             let now = it.sim_time;
             let g = gui(it);
+            if !play {
+                // stopping at this moment: the frame it stops on is the one for this moment
+                crate::canvas::step_anim_bitmap(it, &g, this, now);
+            }
             let mut gi = g.0.borrow_mut();
             let nd = gi.node(this);
             nd.abm.playing = play;
@@ -308,13 +312,16 @@ pub fn install(it: &mut Interp, screen: Pt, follow_prefs: bool) {
         gi.repaint = true;
         Value::empty()
     });
+    // the frame as of this moment: the animation is brought up to the clock first, not left at what the last screen frame drew
     it.register_method("GuiAnimatedBitmapCtrl", "getFrame", |it, this, _| {
         let g = gui(it);
+        crate::canvas::step_anim_bitmap(it, &g, this, it.sim_time);
         let f = g.0.borrow_mut().node(this).abm.frame;
         Value::from(f)
     });
     it.register_method("GuiAnimatedBitmapCtrl", "isPlaying", |it, this, _| {
         let g = gui(it);
+        crate::canvas::step_anim_bitmap(it, &g, this, it.sim_time);
         let p = g.0.borrow_mut().node(this).abm.playing;
         Value::from(p)
     });

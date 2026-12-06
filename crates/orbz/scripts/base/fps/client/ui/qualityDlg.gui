@@ -14,7 +14,7 @@ new GuiControl(qualityDlg)
         profile = "orbzButtonWindowProfile";
         hAlign = "center";
         vAlign = "center";
-        extent = "400 425";
+        extent = "400 465";
         text = "Quality Options";
         canMove = "1";
         new GuiTextCtrl()
@@ -122,6 +122,21 @@ new GuiControl(qualityDlg)
             text = "";
             tip = "Set the brightness of the display.";
         };
+        new GuiTextCtrl()
+        {
+            profile = "orbzTextProfile";
+            position = "30 342";
+            text = "Field of View";
+        };
+        new GuiAnimatedButtonCtrl(qualityFovButton)
+        {
+            profile = "optionButtonProfile";
+            position = "150 340";
+            hAlign = "right";
+            hAlignPadding = "30";
+            text = "";
+            tip = "Set how wide the view is, in degrees. A narrower view makes everything look bigger.";
+        };
         new GuiAnimatedButtonCtrl()
         {
             hAlign = "center";
@@ -144,6 +159,7 @@ function qualityDlg::show(%this)
     qualityCloudDetailButton.update();
     qualityVerticalSyncButton.update();
     qualityBrightnessButton.update();
+    qualityFovButton.update();
     Canvas.pushDialog(%this);
     qualityWindow.setAlpha(0);
     qualityWindow.animateAlpha(1, 0, $pref::Interface::dialogFadeTime);
@@ -453,4 +469,35 @@ function qualityParticleDetailButton::update(%this)
         $pref::Particle::detailAdjust = 1;
         %this.setText("High");
     }
+}
+
+function qualityFovButton::onAction(%this)
+{
+    if ($pref::Player::defaultFov == 75)
+    {
+        $pref::Player::defaultFov = 90;
+    }
+    else if ($pref::Player::defaultFov == 90)
+    {
+        $pref::Player::defaultFov = 100;
+    }
+    else if ($pref::Player::defaultFov == 100)
+    {
+        $pref::Player::defaultFov = 110;
+    }
+    else
+    {
+        $pref::Player::defaultFov = 75;
+    }
+    setDefaultFov($pref::Player::defaultFov);
+    %this.update();
+}
+
+function qualityFovButton::update(%this)
+{
+    if ($pref::Player::defaultFov $= "")
+    {
+        $pref::Player::defaultFov = 90;
+    }
+    %this.setText(mFloor($pref::Player::defaultFov));
 }

@@ -3,7 +3,7 @@
 use crate::ctl::*;
 use crate::layout;
 use crate::profile::{profile_of, Profile};
-use crate::state::{AlphaAnim, Gui, MoveAnim};
+use crate::state::{AlphaAnim, AnimBmp, Gui, MoveAnim};
 use crate::text;
 use std::rc::Rc;
 use torquescript::{Interp, ObjId, Value};
@@ -247,6 +247,82 @@ pub fn animate_move(it: &mut Interp, g: &Gui, id: ObjId, to: Pt, delay: u64, dur
     }
 }
 
+/// Move an animated bitmap's playback on by `steps` whole frames. The result depends only on the steps, never on how they were
+/// split over screen frames: going past an end bounces (alternating) or wraps (looping) by exactly the overshoot.
+pub fn anim_advance(a: &mut AnimBmp, steps: i64, total: i32, looping: bool, alternating: bool) {
+    if steps <= 0 || total <= 0 {
+        return;
+    }
+    let last = (total - 1) as i64;
+    let d = if a.dir == 0 { 1 } else { a.dir };
+    if last == 0 {
+        a.frame = 0;
+        a.dir = d;
+        if !looping {
+            a.playing = false;
+        }
+        return;
+    }
+    if !alternating {
+        let f = a.frame as i64 + d as i64 * steps;
+        a.dir = d;
+        if f > last || f < 0 {
+            if looping {
+                a.frame = f.rem_euclid(total as i64) as i32;
+            } else {
+                a.playing = false;
+                a.frame = f.clamp(0, last) as i32;
+            }
+        } else {
+            a.frame = f as i32;
+        }
+        return;
+    }
+    // alternating: 0, 1, .. last, last-1, .. 1, 0, 1, ..: one lap is `p` steps, `s` is where in the lap the playback is
+    let p = 2 * last;
+    let s = if d >= 0 { a.frame as i64 } else { (p - a.frame as i64) % p };
+    let s2 = s + steps;
+    if !looping && s2 > p {
+        a.frame = 1.min(last) as i32;
+        a.dir = 1;
+        a.playing = false;
+        return;
+    }
+    let s2 = s2 % p;
+    if s2 <= last {
+        a.frame = s2 as i32;
+        a.dir = 1;
+    } else {
+        a.frame = (p - s2) as i32;
+        a.dir = -1;
+    }
+}
+
+/// Bring a `GuiAnimatedBitmapCtrl` up to the time `now`. Whole frames are taken out of the elapsed time and the remainder is kept,
+/// so the animation runs at its own rate (the power meter: 25 frames a second) whatever the screen's frame rate is. Called by the
+/// per-frame tick and by `getFrame`/`isPlaying`, so a script reads the frame as of this moment, not as of the last screen frame
+/// (which made a click at a low frame rate, a high resolution, read an older and so different shot power).
+pub fn step_anim_bitmap(it: &Interp, g: &Gui, id: ObjId, now: u64) {
+    let prof = profile_of(it, id).map(|p| Profile::read(it, p));
+    let (rate, bmp) = prof.map(|p| (p.frame_rate.max(1) as u64, p.bitmap)).unwrap_or((10, String::new()));
+    let total = g.0.borrow_mut().res.bitmap_array(it, &bmp).map(|(_, c)| c.len() as i32).unwrap_or(0);
+    let looping = it.get_field(id, "looping").as_num() != 0.0;
+    let alternating = it.get_field(id, "alternating").as_num() != 0.0;
+    let mut gi = g.0.borrow_mut();
+    let n = gi.node(id);
+    if !n.abm.playing || total <= 0 {
+        return;
+    }
+    n.abm.acc += now.saturating_sub(n.abm.last) * rate;
+    n.abm.last = n.abm.last.max(now);
+    let steps = n.abm.acc / 1000;
+    n.abm.acc %= 1000;
+    if steps > 0 {
+        anim_advance(&mut n.abm, steps as i64, total, looping, alternating);
+        gi.repaint = true;
+    }
+}
+
 /// Advance animations to the interpreter's clock.
 pub fn tick(it: &mut Interp) {
     let Some(g) = it.ext_get::<Gui>() else { return };
@@ -296,49 +372,7 @@ pub fn tick(it: &mut Interp) {
             }
         }
         if kind(it, id) == Kind::AnimBitmap {
-            let prof = profile_of(it, id).map(|p| Profile::read(it, p));
-            let (rate, bmp) = prof.map(|p| (p.frame_rate.max(1) as u64, p.bitmap)).unwrap_or((10, String::new()));
-            let total = {
-                let mut gi = g.0.borrow_mut();
-                gi.res.bitmap_array(it, &bmp).map(|(_, c)| c.len() as i32).unwrap_or(0)
-            };
-            let looping = it.get_field(id, "looping").as_num() != 0.0;
-            let alternating = it.get_field(id, "alternating").as_num() != 0.0;
-            let mut gi = g.0.borrow_mut();
-            let n = gi.node(id);
-            // Whole frames are taken out of the elapsed time and the remainder is kept. Dropping the remainder (resetting
-            // the clock at every step) made the animation slower the lower the screen's frame rate was: the power meter,
-            // 25 frames a second, ran at 15 to 24, so the same click timing gave a weaker shot at a high resolution.
-            let steps = if n.abm.playing && total > 0 {
-                n.abm.acc += now.saturating_sub(n.abm.last) * rate;
-                n.abm.last = now;
-                let s = (n.abm.acc / 1000) as i32;
-                n.abm.acc %= 1000;
-                s
-            } else {
-                0
-            };
-            if steps > 0 {
-                let d = if n.abm.dir == 0 { 1 } else { n.abm.dir };
-                let mut f = n.abm.frame + d * steps;
-                n.abm.dir = d;
-                if f >= total || f < 0 {
-                    if alternating {
-                        n.abm.dir = -d;
-                        f = if f >= total { (total - 2).max(0) } else { 1.min(total - 1) };
-                        if !looping && n.abm.dir == 1 {
-                            n.abm.playing = false;
-                        }
-                    } else if looping {
-                        f = if f >= total { 0 } else { total - 1 };
-                    } else {
-                        n.abm.playing = false;
-                        f = f.clamp(0, total - 1);
-                    }
-                }
-                n.abm.frame = f;
-                gi.repaint = true;
-            }
+            step_anim_bitmap(it, &g, id, now);
         }
         if kind(it, id) == Kind::AnimButton {
             let rate = profile_of(it, id).map(|p| Profile::read(it, p).frame_rate).unwrap_or(10).max(1) as u64;
@@ -368,4 +402,45 @@ pub fn tick(it: &mut Interp) {
 
 pub fn value_f(v: &Value) -> f32 {
     v.as_num() as f32
+}
+
+#[cfg(test)]
+mod anim_tests {
+    use super::*;
+
+    fn run(chunks: &[i64], total: i32, looping: bool, alternating: bool) -> (i32, i32, bool) {
+        let mut a = AnimBmp { playing: true, dir: 1, ..Default::default() };
+        for c in chunks {
+            anim_advance(&mut a, *c, total, looping, alternating);
+        }
+        (a.frame, a.dir, a.playing)
+    }
+
+    #[test]
+    fn the_meter_position_does_not_depend_on_how_the_steps_were_split_over_screen_frames() {
+        // the power meter: looping and alternating. The same elapsed time gives the same frame at 60, 30, 10 or 2 screen frames a second
+        for total in [2, 3, 25, 29] {
+            for steps in 0..200i64 {
+                let one_go = run(&[steps], total, true, true);
+                let each = run(&vec![1; steps as usize], total, true, true);
+                let halves = run(&[steps / 2, steps - steps / 2], total, true, true);
+                assert_eq!(one_go.0, each.0, "total {total} steps {steps}");
+                assert_eq!(one_go.0, halves.0, "total {total} steps {steps}");
+                assert_eq!(one_go.1, each.1, "total {total} steps {steps}: direction");
+            }
+        }
+    }
+
+    #[test]
+    fn the_meter_bounces_between_the_ends_without_repeating_them() {
+        let seq: Vec<i32> = (0..10).map(|n| run(&[n], 4, true, true).0).collect();
+        assert_eq!(seq, vec![0, 1, 2, 3, 2, 1, 0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn plain_playback_wraps_or_stops() {
+        assert_eq!(run(&[5], 4, true, false).0, 1, "looping wraps by the overshoot");
+        let (f, _, playing) = run(&[9], 4, false, false);
+        assert_eq!((f, playing), (3, false), "a one-shot stops on its last frame");
+    }
 }

@@ -394,7 +394,7 @@ impl<'a> World<'a> {
             }
         }
         for (sid, col) in self.sc.statics.iter() {
-            if col.tris.is_empty() || (self.scenery_only && col.target) || self.hidden.contains(sid) || (pos - col.center).len() > col.radius + r {
+            if col.tris.is_empty() || (self.scenery_only && col.target) || self.hidden.contains(sid) || self.sc.triggers.contains(sid) || (pos - col.center).len() > col.radius + r {
                 continue;
             }
             for (p, n) in &col.tris {
@@ -660,6 +660,36 @@ pub fn advance(w: &World, p: &Params, st: &mut BallState, pos: &mut V3, ev: &mut
         st.under_water = now;
         ev.push(Ev::Water(now));
     }
+}
+
+/// Does the ball, a sphere of radius `r` that moved from `a` to `b` this tick, run into the outside of a trigger hull (a teleportal's
+/// collision mesh)? Like the exe's sweep it only counts a face it moves into: a ball inside the closed hull, or leaving it (a ball a
+/// teleportal has just put at its own middle and launched), touches nothing. A ball a script has just placed (`placed`) did not move
+/// on its own, so it only has to be on the outside of a face to count as touching it (so that it does not "enter" a moment later).
+fn hull_touch(h: &scene::StaticCollider, a: V3, b: V3, r: f32, placed: bool) -> bool {
+    if h.tris.is_empty() || segment_dist(a, b, h.center) > h.radius + r {
+        return false;
+    }
+    let seg = b - a;
+    let len = seg.len();
+    let moving = !placed && len > 1e-4;
+    // sample the sweep finely enough that a fast ball (an accelerator's 7 m a tick) cannot step over a face
+    let steps = if moving { ((len / (r * 0.5)).ceil() as usize).max(1) } else { 0 };
+    for i in 0..=steps {
+        let p = if steps == 0 { b } else { a + seg * (i as f32 / steps as f32) };
+        for (t, n) in &h.tris {
+            let q = closest_on_tri(p, t[0], t[1], t[2]);
+            let d = p - q;
+            if d.len() >= r || d.dot(*n) <= 0.0 {
+                continue; // too far, or behind the face (inside the closed hull)
+            }
+            if moving && seg.dot(*n) >= 0.0 {
+                continue; // moving away from the face
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// Distance from the point `c` to the segment `a`..`b`.
@@ -1012,18 +1042,29 @@ pub fn step(it: &mut Interp) {
             }
         }
         let mut now_touching = Vec::new();
+        {
+        let scn = scene::scene(it);
+        let sc = scn.0.borrow(); // released before anything below can need the scene again
         for (tid, c, reach) in &touch {
             if all_solid.iter().any(|s| s.0 == *tid) {
                 continue; // reported by the bounce itself
             }
-            // swept: at 225 m/s (an accelerator's shot) the ball moves 7 m a tick and can jump clean over a trigger
-            let d = if moved_by_script { (*c - pos).len() } else { segment_dist(start_pos, pos, *c) };
-            if d < BALL_RADIUS + reach * 0.85 {
+            // a teleportal is touched where its collision mesh is, exactly as in the exe; the other triggers (accelerators, magnets) are
+            // a sphere around their middle. Swept: at 225 m/s (an accelerator's shot) the ball moves 7 m a tick and can jump clean over a trigger
+            let hit = match sc.statics.get(tid).filter(|h| sc.triggers.contains(tid) && !h.tris.is_empty()) {
+                Some(h) => hull_touch(h, start_pos, pos, BALL_RADIUS, moved_by_script),
+                None => {
+                    let d = if moved_by_script { (*c - pos).len() } else { segment_dist(start_pos, pos, *c) };
+                    d < BALL_RADIUS + reach * 0.85
+                }
+            };
+            if hit {
                 now_touching.push(*tid);
                 if !b.touching.contains(tid) && !moved_by_script {
                     calls.push(Pending { target: id, func: "onCollision", args: vec![Value::from(id), Value::from(*tid), Value::from(0)] });
                 }
             }
+        }
         }
         b.touching = now_touching;
         b.last_pos = Some(pos);
@@ -1131,6 +1172,47 @@ mod tests {
         assert!(st.vel.z < -30.0, "the ball keeps its speed: {:?}", st.vel);
         assert!(pos.z < -8.0, "and ends up past both stars: {pos:?}");
         assert!(st.through.is_empty(), "nothing is remembered once the ball has left them");
+    }
+
+    /// A closed cube of half-size `h` around the origin, faces pointing outwards.
+    fn cube_hull(h: f32) -> scene::StaticCollider {
+        let mut tris = Vec::new();
+        for (axis, sign) in [(0, 1.0f32), (0, -1.0), (1, 1.0), (1, -1.0), (2, 1.0), (2, -1.0)] {
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            let corner = |a: f32, b: f32| {
+                let mut c = [0.0f32; 3];
+                c[axis] = sign * h;
+                c[u] = a * h;
+                c[v] = b * h;
+                v3(c[0], c[1], c[2])
+            };
+            let mut n = [0.0f32; 3];
+            n[axis] = sign;
+            let n = v3(n[0], n[1], n[2]);
+            tris.push(([corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0)], n));
+            tris.push(([corner(-1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], n));
+        }
+        scene::StaticCollider { tris, center: V3::ZERO, radius: h * 1.8, target: true }
+    }
+
+    #[test]
+    fn a_teleportal_is_touched_where_its_hull_is_and_only_from_outside() {
+        let hull = cube_hull(100.0);
+        // falling in from above: not touching 20 m above the top face, touching when the ball reaches it
+        assert!(!hull_touch(&hull, v3(0.0, 0.0, 130.0), v3(0.0, 0.0, 121.0), BALL_RADIUS, false));
+        assert!(hull_touch(&hull, v3(0.0, 0.0, 103.0), v3(0.0, 0.0, 100.5), BALL_RADIUS, false));
+        // a fast ball that steps over the face in one tick is still caught
+        assert!(hull_touch(&hull, v3(0.0, 0.0, 104.0), v3(0.0, 0.0, 96.5), BALL_RADIUS, false));
+        // inside the closed hull nothing is touched, however near the middle or the wall
+        assert!(!hull_touch(&hull, v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), BALL_RADIUS, false));
+        assert!(!hull_touch(&hull, v3(0.0, 0.0, 98.0), v3(0.0, 0.0, 99.5), BALL_RADIUS, false));
+        // leaving it (what a ball launched from a teleportal's middle does) is not a touch either
+        assert!(!hull_touch(&hull, v3(0.0, 0.0, 99.0), v3(0.0, 0.0, 101.0), BALL_RADIUS, false));
+        // rolling past outside, moving away from the face
+        assert!(!hull_touch(&hull, v3(0.0, 0.0, 100.8), v3(0.0, 0.0, 103.0), BALL_RADIUS, false));
+        // a ball a script has just put on the outside counts as touching (so it does not fire a moment later), one inside does not
+        assert!(hull_touch(&hull, v3(0.0, 0.0, 100.5), v3(0.0, 0.0, 100.5), BALL_RADIUS, true));
+        assert!(!hull_touch(&hull, v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), BALL_RADIUS, true));
     }
 
     #[test]

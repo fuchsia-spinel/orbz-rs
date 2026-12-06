@@ -599,9 +599,16 @@ pub fn run(it: &mut Interp, entry: &str) -> i32 {
                             fe.mouse_move(it, to_canvas(x, y), rel);
                         }
                     }
-                    Ev::Button(b, d) => fe.mouse_button(it, b, d),
+                    Ev::Button(b, d) => {
+                        // the clock is up to date when the click is handled, not as of the last frame (a shot's power depends on it)
+                        it.advance_time(start.elapsed().as_millis() as u64);
+                        fe.mouse_button(it, b, d)
+                    }
                     Ev::Wheel(d) => fe.wheel(it, d),
-                    Ev::Key(vk, d) => fe.key(it, vk, d),
+                    Ev::Key(vk, d) => {
+                        it.advance_time(start.elapsed().as_millis() as u64);
+                        fe.key(it, vk, d)
+                    }
                     Ev::Char(c) => fe.text(it, c),
                 }
             }

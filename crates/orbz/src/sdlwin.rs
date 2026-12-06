@@ -260,6 +260,8 @@ pub fn run(it: &mut Interp, entry: &str) -> Result<i32, String> {
                 s::EV_KEYDOWN | s::EV_KEYUP => {
                     let vk = s::keys::sdl_to_vk(ev.key_sym());
                     if vk != 0 {
+                        // the clock is up to date when the key is handled, not as of the last frame (a shot's power depends on it)
+                        it.advance_time(start.elapsed().as_millis() as u64);
                         fe.key(it, vk, ev.kind() == s::EV_KEYDOWN);
                     }
                 }
@@ -285,6 +287,9 @@ pub fn run(it: &mut Interp, entry: &str) -> Result<i32, String> {
                         2 => 2,
                         _ => continue,
                     };
+                    // the clock is up to date when the click is handled, not as of the last frame: how long a frame takes (the
+                    // window size) must not change what a click does, such as the power a shot gets
+                    it.advance_time(start.elapsed().as_millis() as u64);
                     fe.mouse_button(it, b, ev.kind() == s::EV_MOUSEBUTTONDOWN);
                 }
                 s::EV_MOUSEWHEEL => fe.wheel(it, ev.wheel_y()),

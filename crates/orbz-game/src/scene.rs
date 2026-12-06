@@ -87,6 +87,9 @@ pub struct SceneInner {
     pub water: Vec<WaterSurface>,
     /// collision geometry of `TSStatic` shapes (their `Collision-N` detail), in world space
     pub statics: HashMap<ObjId, StaticCollider>,
+    /// the course targets in `statics` that are triggers, not obstacles (the teleportals): the ball does not bounce off their hull,
+    /// it only scores a touch when it runs into the outside of it (see `ball::hull_touch`)
+    pub triggers: std::collections::HashSet<ObjId>,
     col_shapes: HashMap<String, Rc<Vec<ShapeTri>>>,
 }
 
@@ -160,6 +163,27 @@ pub fn screen_error_pref(it: &Interp) -> f32 {
     }
     let f = v.as_num() as f32;
     if f.is_finite() { f.clamp(0.0, 256.0) } else { DEFAULT_SCREEN_ERROR }
+}
+
+/// The view's horizontal field of view in degrees when the player has not set one (`$pref::Player::defaultFov`'s default).
+pub const DEFAULT_FOV: f32 = 90.0;
+/// The narrowest and widest field of view drawn, whatever a script asks for. The zoom is 45, the Quality option 75 to 110.
+pub const MIN_FOV: f32 = 20.0;
+pub const MAX_FOV: f32 = 140.0;
+
+fn clamp_fov(deg: f64) -> f32 {
+    let f = deg as f32;
+    if f.is_finite() && f > 0.0 { f.clamp(MIN_FOV, MAX_FOV) } else { DEFAULT_FOV }
+}
+
+/// The field of view to draw the 3D view with, in degrees: `$cameraFov`, which `setDefaultFov` and `setFov` (the zoom) set
+/// and which also scales the mouse. Unset, zero or junk means the original's 90.
+pub fn fov_pref(it: &Interp) -> f32 {
+    let v = it.get_global("cameraFov");
+    if v.as_string().trim().is_empty() {
+        return DEFAULT_FOV;
+    }
+    clamp_fov(v.as_num())
 }
 
 /// A shape's triangles split for drawing: the opaque ones (a material's triangles with full alpha) as retained meshes in
@@ -461,6 +485,7 @@ fn sync_until(it: &Interp, deadline: Option<std::time::Instant>) -> bool {
     inner.interiors.retain(|id, _| it.objects.contains_key(id));
     inner.water.retain(|w| it.objects.contains_key(&w.id));
     inner.statics.retain(|id, _| it.objects.contains_key(id));
+    inner.triggers.retain(|id| it.objects.contains_key(id));
     inner.prop_cache.retain(|id, _| it.objects.contains_key(id));
     if let Some((id, _)) = &inner.terrain {
         if !it.objects.contains_key(id) {
@@ -623,14 +648,17 @@ fn sync_until(it: &Interp, deadline: Option<std::time::Instant>) -> bool {
                 });
             }
             "tsstatic" | "coursetarget" if !inner.statics.contains_key(&id) => {
-                // buildings, and the star and power-up targets the ball bounces off: their collision hulls
+                // buildings, and the star and power-up targets the ball bounces off: their collision hulls. The teleportals have one too: the
+                // ball is caught where it touches that hull (the exe's trigger), not within some distance of the middle
+                let mut trigger = false;
                 let file = if class == "tsstatic" {
                     // mission files say `~/data/shapes/...`: without the expansion the file is not found and the building has no hull
                     static_shape_file(it, &it.get_field(id, "shapeName").as_string())
                 } else {
                     let f = it.find_object(&it.get_field(id, "dataBlock")).map(|db| it.get_field(db, "shapeFile").as_string()).unwrap_or_default();
                     let l = f.to_ascii_lowercase();
-                    if !(l.contains("startarget") || l.contains("powerup.dts")) {
+                    trigger = l.contains("teleportal");
+                    if !(l.contains("startarget") || l.contains("powerup.dts") || trigger) {
                         continue;
                     }
                     f
@@ -675,6 +703,9 @@ fn sync_until(it: &Interp, deadline: Option<std::time::Instant>) -> bool {
                     eprintln!("prof: collision hull for {} {} ({} triangles, centre {:?}, radius {:.1})", class, file, tris.len(), center, radius);
                 }
                 inner.statics.insert(id, StaticCollider { tris, center, radius, target: class == "coursetarget" });
+                if trigger {
+                    inner.triggers.insert(id);
+                }
             }
             "sun" if inner.light.is_none() => {
                 let dir = parse_v3(&it.get_field(id, "direction").as_string());
@@ -903,11 +934,12 @@ pub fn draw_view(it: &Interp, surf: &mut Surface, id: ObjId, rect: Rect) -> bool
         }
     }
     let t_cam = t0.elapsed();
+    let fov = fov_pref(it);
     let sc = scene(it);
     let mut inner = sc.0.borrow_mut();
     let (w, h) = (rect.w.max(1) as usize, rect.h.max(1) as usize);
     let far = if inner.visible_distance > 0.0 { inner.visible_distance } else { 1000.0 };
-    let cam = Camera { xf: eye, fov: 90f32.to_radians(), near: 0.3, far };
+    let cam = Camera { xf: eye, fov: fov.to_radians(), near: 0.3, far };
     if std::env::var("ORBZ_DEBUG").is_ok() {
         for m in inner.missing.drain(..) {
             eprintln!("scene: missing {}", m);
@@ -1239,6 +1271,19 @@ pub fn install(it: &mut Interp) {
             _ => 0.0,
         };
         Value::from(h as f64)
+    });
+    // setDefaultFov(degrees): the field of view the player chose (`$pref::Player::defaultFov`); it applies at once unless the
+    // zoom is on, which `setFov` already set. setFov(degrees): the view's field of view right now (the zoom). Both set
+    // `$cameraFov`, which the view and the mouse sensitivity read
+    it.register_fn("setDefaultFov", |it, a| {
+        if it.get_global("ZoomOn").as_num() == 0.0 {
+            it.set_global("cameraFov", clamp_fov(a.first().map_or(0.0, |v| v.as_num())) as f64);
+        }
+        Value::empty()
+    });
+    it.register_fn("setFov", |it, a| {
+        it.set_global("cameraFov", clamp_fov(a.first().map_or(0.0, |v| v.as_num())) as f64);
+        Value::empty()
     });
     // expand `./` and `~/` in file fields at the moment the script sets them
     let prev = it.field_filter.take();
@@ -1725,6 +1770,25 @@ mod lod_tests {
         let flat = mesh(50);
         assert_eq!(tris(flat.pick(10_000.0, 1.0, 1000.0, 16.0)), 50);
         assert_eq!(tris(b.pick(0.0, 1.0, 1000.0, 9.0)), 900, "no division by zero when the eye is inside it");
+    }
+
+    #[test]
+    fn the_field_of_view_follows_the_console_variable_and_the_fov_functions() {
+        let mut it = Interp::new();
+        assert_eq!(fov_pref(&it), DEFAULT_FOV, "unset means the original's 90");
+        for (v, want) in [("90", 90.0), ("75", 75.0), ("110", 110.0), ("45", 45.0), ("5", MIN_FOV), ("1e9", MAX_FOV), ("0", DEFAULT_FOV), ("-30", DEFAULT_FOV), ("junk", DEFAULT_FOV)] {
+            it.set_global("cameraFov", v);
+            assert_eq!(fov_pref(&it), want, "{v}");
+        }
+        install(&mut it);
+        it.eval_str("setDefaultFov(100);");
+        assert_eq!(fov_pref(&it), 100.0, "the player's choice applies at once");
+        it.eval_str("$ZoomOn = 1; setFov(45);");
+        assert_eq!(fov_pref(&it), 45.0, "the zoom narrows it");
+        it.eval_str("setDefaultFov(75);");
+        assert_eq!(fov_pref(&it), 45.0, "changing the default while zoomed leaves the zoom alone");
+        it.eval_str("$ZoomOn = 0; $pref::Player::defaultFov = 75; setFov($pref::Player::defaultFov);");
+        assert_eq!(fov_pref(&it), 75.0, "zooming out goes back to the default");
     }
 
     #[test]
