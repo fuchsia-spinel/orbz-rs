@@ -290,6 +290,20 @@ pub fn fade_of(it: &Interp, id: ObjId) -> f32 {
     objs(it).0.borrow().fades.get(&id).map(|f| f.value(it.sim_time)).unwrap_or(1.0)
 }
 
+/// A transform string (`x y z ax ay az angle`) with the numbers of `given` written over the first ones of `current`, as the exe's
+/// `sscanf` into the object's own transform does.
+pub fn merge_transform(current: &str, given: &str) -> String {
+    let mut f = floats(current);
+    for (i, g) in floats(given).into_iter().take(7).enumerate() {
+        if i < f.len() {
+            f[i] = g;
+        } else {
+            f.push(g);
+        }
+    }
+    f.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ")
+}
+
 pub fn scale_of(it: &Interp, id: ObjId) -> V3 {
     let f = floats(&it.get_field(id, "scale").as_string());
     if f.len() >= 3 {
@@ -385,8 +399,12 @@ pub fn install(it: &mut Interp) {
         Value::from(format!("{} {} {}", p.x, p.y, p.z))
     });
     it.register_method("SceneObject", "setTransform", |it, this, a| {
-        let x = Xform::from_script(&a.first().map(|v| v.as_string()).unwrap_or_default());
-        set_xform(it, this, x);
+        // exe 0x5d8720: the object's own transform is where the string starts from, and only the numbers it holds replace it, so
+        // `setTransform("")` (a teleportal with no link: `%object.link.getTransform()` is empty) changes nothing, and "x y z" only
+        // moves. It used to put the object at the world origin, which for a ball is inside the ground
+        let cur = get_xform(it, this).to_script();
+        let s = merge_transform(&cur, &a.first().map(|v| v.as_string()).unwrap_or_default());
+        set_xform(it, this, Xform::from_script(&s));
         Value::default()
     });
     it.register_method("SceneObject", "getForwardVector", |it, this, _| {
@@ -690,5 +708,27 @@ mod ball_event_tests {
         e.push(1); // wraps to 0
         assert_eq!(e.take_up_to(u32::MAX), 1);
         assert_eq!(e.take_up_to(0), 1);
+    }
+}
+
+#[cfg(test)]
+mod transform_tests {
+    use super::*;
+    use orbz_world::math::Xform;
+
+    #[test]
+    fn set_transform_keeps_what_the_string_does_not_give() {
+        let cur = "10 20 30 0 0 1 0.5";
+        // an empty string (a teleportal without a link) leaves the object where it is
+        let same = Xform::from_script(&merge_transform(cur, ""));
+        let was = Xform::from_script(cur);
+        assert!((same.p - was.p).len() < 1e-4 && (same.rot(v3(0.0, 1.0, 0.0)) - was.rot(v3(0.0, 1.0, 0.0))).len() < 1e-4);
+        // "x y z" only moves it, the rotation stays
+        let moved = Xform::from_script(&merge_transform(cur, "4 5 6"));
+        assert!((moved.p - v3(4.0, 5.0, 6.0)).len() < 1e-4);
+        assert!((moved.rot(v3(0.0, 1.0, 0.0)) - was.rot(v3(0.0, 1.0, 0.0))).len() < 1e-4);
+        // a whole transform replaces everything
+        let all = Xform::from_script(&merge_transform(cur, "1 2 3 0 0 1 0"));
+        assert!((all.p - v3(1.0, 2.0, 3.0)).len() < 1e-4 && (all.rot(v3(0.0, 1.0, 0.0)) - v3(0.0, 1.0, 0.0)).len() < 1e-4);
     }
 }

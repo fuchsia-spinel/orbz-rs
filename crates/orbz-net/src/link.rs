@@ -444,13 +444,19 @@ mod tests {
         Path { sock: UdpSocket::bind("127.0.0.1:0").unwrap(), peer: addr, master: addr, token: 0, relayed: false }
     }
 
-    fn wait<T>(mut f: impl FnMut() -> Option<T>) -> T {
+    fn wait<T>(f: impl FnMut() -> Option<T>) -> T {
+        wait_for("a condition", f)
+    }
+
+    /// Like `wait`, but a timeout says what was being waited for (the test below has five stages, and "timed out" alone does not
+    /// tell a CI log which one stalled).
+    fn wait_for<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
         let t0 = Instant::now();
         loop {
             if let Some(v) = f() {
                 return v;
             }
-            assert!(t0.elapsed() < Duration::from_secs(20), "timed out");
+            assert!(t0.elapsed() < Duration::from_secs(20), "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -460,15 +466,15 @@ mod tests {
         let (_r, hub, addr) = host();
         let link = Link::connect(direct_path(addr), hub.public_key, prologue(None), b"CONNECT^me".to_vec(), Duration::from_secs(5));
         let mut evs = Vec::new();
-        let peer = wait(|| {
+        let peer = wait_for("the host to see the client connect", || {
             evs.extend(hub.poll());
             evs.iter().find_map(|e| if let HubEvent::Connected { peer, hello, .. } = e { assert_eq!(hello, b"CONNECT^me"); Some(*peer) } else { None })
         });
-        wait(|| link.poll().into_iter().find(|e| matches!(e, LinkEvent::Connected(_))));
+        wait_for("the client to finish the handshake", || link.poll().into_iter().find(|e| matches!(e, LinkEvent::Connected(_))));
         link.send(b"hello host".to_vec());
         link.send_unreliable(b"pos 1 2 3".to_vec());
         let mut got = Vec::new();
-        wait(|| {
+        wait_for("the host to get the client's reliable message and datagram", || {
             got.extend(hub.poll());
             (got.iter().any(|e| matches!(e, HubEvent::Message { data, .. } if data == b"hello host"))
                 && got.iter().any(|e| matches!(e, HubEvent::Datagram { data, .. } if data == b"pos 1 2 3")))
@@ -478,7 +484,7 @@ mod tests {
         let big: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
         hub.send(peer, big.clone());
         let mut msgs = Vec::new();
-        wait(|| {
+        wait_for("the client to get the host's two messages (the second is 700 KB)", || {
             for e in link.poll() {
                 if let LinkEvent::Message(m) = e {
                     msgs.push(m);
@@ -490,7 +496,7 @@ mod tests {
         assert_eq!(msgs[1], big);
         // the client leaves
         link.close(5);
-        wait(|| hub.poll().into_iter().find(|e| matches!(e, HubEvent::Closed { reason: Close::Remote(5), .. })));
+        wait_for("the host to see the client's goodbye", || hub.poll().into_iter().find(|e| matches!(e, HubEvent::Closed { reason: Close::Remote(5), .. })));
     }
 
     #[test]
